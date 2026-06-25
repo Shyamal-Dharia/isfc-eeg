@@ -1,0 +1,26 @@
+#!/bin/bash
+#SBATCH --job-name=seed-mixed-fc
+#SBATCH --account=def-cevacu_cpu
+#SBATCH --array=1-5
+#SBATCH --cpus-per-task=1
+#SBATCH --mem=2G
+#SBATCH --time=00:30:00
+#SBATCH --output=logs/seed-mixed-fc_%A_%a.out
+#SBATCH --error=logs/seed-mixed-fc_%A_%a.err
+
+set -euo pipefail
+
+cd "${SLURM_SUBMIT_DIR}"
+
+source .venv/bin/activate
+
+export OMP_NUM_THREADS=1
+export MKL_NUM_THREADS=1
+export OPENBLAS_NUM_THREADS=1
+
+BANDS=(delta theta alpha beta gamma)
+BAND="${BANDS[$((SLURM_ARRAY_TASK_ID - 1))]}"
+
+python ./src/mixed_effects_coherence.py \
+    --segment "${SEGMENT}" \
+    --band "${BAND}"
