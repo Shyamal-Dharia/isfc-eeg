@@ -18,12 +18,22 @@ from mne.preprocessing import ICA
 
 # find all cnt files in the data folder
 
-DATASET = "SEED"
-PATH = os.path.join(os.getcwd(), "data", DATASET, f"{DATASET}_RAW_EEG")
-CNT_FILES = glob.glob(os.path.join(PATH, "*.cnt"))
-CNT_FILES = sorted(CNT_FILES, key=lambda x: tuple(map(int, os.path.basename(x).replace(".cnt", "").split("_"))))
+DATASET = os.environ.get("DATASET", "SEED")
+DATA_PATH = os.path.join(os.getcwd(), "data", DATASET)
+if DATASET == "SEED":
+    RAW_EEG_PATH = os.path.join(DATA_PATH, f"{DATASET}_RAW_EEG")
+else:
+    RAW_EEG_PATH = os.path.join(DATA_PATH, "01-EEG-raw")
 
-print(f"Found {len(CNT_FILES)} cnt files in {PATH}")
+CNT_FILES = glob.glob(os.path.join(RAW_EEG_PATH, "*.cnt"))
+CNT_FILES = sorted(
+    CNT_FILES,
+    key=lambda x: tuple(
+        map(int, os.path.basename(x).replace(".cnt", "").split("_"))
+    ),
+)
+
+print(f"Found {len(CNT_FILES)} cnt files in {RAW_EEG_PATH}")
 
 # Parallel settings.
 # Start with N_JOBS=1 because each CNT file is large.
@@ -41,7 +51,13 @@ if FILE_INDEX is not None:
     # FILE_INDEX / SLURM_ARRAY_TASK_ID is 1-based: 1 means first CNT file.
     CNT_FILES = [CNT_FILES[int(FILE_INDEX) - 1]]
 
-OUTPUT_PATH = os.path.join(os.getcwd(), "derivatives", "preprocessed", DATASET)
+OUTPUT_DATASET = os.environ.get("OUTPUT_DATASET", DATASET)
+OUTPUT_PATH = os.path.join(
+    os.getcwd(),
+    "derivatives",
+    "preprocessed",
+    OUTPUT_DATASET,
+)
 EPOCH_PATH = os.path.join(OUTPUT_PATH, "epochs")
 METADATA_PARTS_PATH = os.path.join(OUTPUT_PATH, "metadata_parts")
 os.makedirs(EPOCH_PATH, exist_ok=True)
@@ -69,41 +85,192 @@ RESAMPLE_SFREQ = 256
 # Set ICA_FIT_SECONDS=0 to fit ICA on the full file.
 ICA_FIT_SECONDS = float(os.environ.get("ICA_FIT_SECONDS", "300"))
 ICA_MAX_ITER = int(os.environ.get("ICA_MAX_ITER", "1000"))
+ICA_REMOVE_MUSCLE = os.environ.get("ICA_REMOVE_MUSCLE", "1") == "1"
+ICA_MUSCLE_THRESHOLD = float(os.environ.get("ICA_MUSCLE_THRESHOLD", "0.5"))
 
 # Detect bad EEG channels before average reference.
 # A channel is marked bad if its std is much larger than the median EEG channel std.
 BAD_CHANNEL_STD_MULT = float(os.environ.get("BAD_CHANNEL_STD_MULT", "8"))
 
 
-# epoch start/end samples from the original 1000 Hz recording
-# these are the real EEG movie clip boundaries
-with open(os.path.join(os.getcwd(), "data", DATASET, "time.txt"), "r") as f:
-    time_text = f.read()
-
-START_POINTS = list(map(int, re.search(r"start_point_list\s*=\s*\[([^\]]+)\]", time_text).group(1).split(",")))
-END_POINTS = list(map(int, re.search(r"end_point_list\s*=\s*\[([^\]]+)\]", time_text).group(1).split(",")))
-
-
-# labels from stimulation file, in the same order as time.txt
-# Excel start/end times are source movie timestamps, NOT EEG epoch boundaries.
-stimulation = pd.read_excel(os.path.join(os.getcwd(), "data", DATASET, "SEED_stimulation.xlsx"))
-stimulation = stimulation[stimulation["Label"].notna()].head(15).reset_index(drop=True)
-LABELS = stimulation["Label"].astype(int).tolist()
 EMOTION_NAMES = {0: "sad", 1: "neutral", 2: "happy"}
 
 
-# subject metadata
-# current file has: subject_id gender
-# if age is added later as third column, this code will save it too
-SUBJECT_INFO = {}
-with open(os.path.join(os.getcwd(), "data", DATASET, "subject-id-gender-seed.txt"), "r") as f:
-    for line in f:
-        parts = line.split()
-        if len(parts) >= 2:
-            subject_id = int(parts[0])
-            gender = parts[1]
-            age = parts[2] if len(parts) >= 3 else np.nan
-            SUBJECT_INFO[subject_id] = {"gender": gender, "age": age}
+def read_table_from_excel(path, sheet_name):
+    table = pd.read_excel(path, sheet_name=sheet_name, header=None)
+    table = table.dropna(how="all").reset_index(drop=True)
+    header_index = table.index[
+        table.apply(
+            lambda row: (
+                row.astype(str)
+                .str.strip()
+                .str.contains("No.", regex=False)
+                .any()
+            ),
+            axis=1,
+        )
+    ][0]
+    columns = [
+        str(value).strip() if pd.notna(value) else ""
+        for value in table.iloc[header_index]
+    ]
+    rows = table.iloc[header_index + 1:].copy()
+    rows.columns = columns
+    return rows.dropna(how="all").reset_index(drop=True)
+
+
+def load_seed_trials():
+    # epoch start/end samples from the original 1000 Hz recording
+    # these are the real EEG movie clip boundaries
+    with open(os.path.join(DATA_PATH, "time.txt"), "r") as f:
+        time_text = f.read()
+
+    start_points = list(map(
+        int,
+        re.search(r"start_point_list\s*=\s*\[([^\]]+)\]", time_text)
+        .group(1)
+        .split(","),
+    ))
+    end_points = list(map(
+        int,
+        re.search(r"end_point_list\s*=\s*\[([^\]]+)\]", time_text)
+        .group(1)
+        .split(","),
+    ))
+
+    # labels from stimulation file, in the same order as time.txt
+    # Excel start/end times are source movie timestamps, NOT EEG epoch boundaries.
+    stimulation = pd.read_excel(os.path.join(DATA_PATH, "SEED_stimulation.xlsx"))
+    stimulation = (
+        stimulation[stimulation["Label"].notna()]
+        .head(15)
+        .reset_index(drop=True)
+    )
+    labels = stimulation["Label"].astype(int).tolist()
+
+    rows = []
+    for trial_id, (start_sample, end_sample, label) in enumerate(
+        zip(start_points, end_points, labels),
+        start=1,
+    ):
+        rows.append({
+            "trial": trial_id,
+            "trial_order": trial_id,
+            "source_trial": trial_id,
+            "label": label,
+            "source_label": label,
+            "emotion": EMOTION_NAMES[label],
+            "start_sample_1000hz": start_sample,
+            "end_sample_1000hz": end_sample,
+            "start_sec": start_sample / 1000,
+            "end_sec": end_sample / 1000,
+            "stimulus_name": np.nan,
+            "arousal": np.nan,
+            "pa": np.nan,
+            "na": np.nan,
+        })
+    return rows
+
+
+def load_cross_seed_trials(workbook_name, exp_sheet_name):
+    info_path = os.path.join(DATA_PATH, workbook_name)
+    exp_info = read_table_from_excel(info_path, exp_sheet_name)
+    exp_info = exp_info[
+        pd.to_numeric(exp_info["No. in stimuli"], errors="coerce").notna()
+        & pd.to_numeric(exp_info["label"], errors="coerce").notna()
+        & pd.to_numeric(exp_info["Trial Start second"], errors="coerce").notna()
+        & pd.to_numeric(exp_info["Trial End second"], errors="coerce").notna()
+    ].copy()
+    exp_info = exp_info[
+        ~exp_info.apply(
+            lambda row: row.astype(str).str.strip().str.lower().eq("no use").any(),
+            axis=1,
+        )
+    ].reset_index(drop=True)
+
+    rows = []
+    for trial_order, (_, row) in enumerate(exp_info.iterrows(), start=1):
+        source_trial = int(row["No. in stimuli"])
+        source_label = int(row["label"])
+        label = source_label + 1
+        start_sec = float(row["Trial Start second"])
+        end_sec = float(row["Trial End second"])
+        rows.append({
+            "trial": source_trial,
+            "trial_order": trial_order,
+            "source_trial": source_trial,
+            "label": label,
+            "source_label": source_label,
+            "emotion": EMOTION_NAMES[label],
+            "start_sample_1000hz": int(round(start_sec * 1000)),
+            "end_sample_1000hz": int(round(end_sec * 1000)),
+            "start_sec": start_sec,
+            "end_sec": end_sec,
+            "stimulus_name": row.get("film name", np.nan),
+            "arousal": row.get("arousal", np.nan),
+            "pa": row.get("PA", np.nan),
+            "na": row.get("NA", np.nan),
+        })
+    return rows
+
+
+def load_trials():
+    if DATASET == "SEED":
+        return load_seed_trials()
+    if DATASET == "SEED-france":
+        return load_cross_seed_trials("French_information .xlsx", "French_exp_info")
+    if DATASET == "SEED-germany":
+        return load_cross_seed_trials("German_information.xlsx", "German_exp_info")
+
+    return load_seed_trials()
+
+
+def load_seed_subject_info():
+    # current file has: subject_id gender
+    # if age is added later as third column, this code will save it too
+    subject_info = {}
+    with open(os.path.join(DATA_PATH, "subject-id-gender-seed.txt"), "r") as f:
+        for line in f:
+            parts = line.split()
+            if len(parts) >= 2:
+                subject_id = int(parts[0])
+                gender = parts[1]
+                age = parts[2] if len(parts) >= 3 else np.nan
+                subject_info[subject_id] = {"gender": gender, "age": age}
+    return subject_info
+
+
+def load_cross_seed_subject_info(workbook_name, subject_sheet_name):
+    info_path = os.path.join(DATA_PATH, workbook_name)
+    sub_info = read_table_from_excel(info_path, subject_sheet_name)
+    sub_info = sub_info[
+        pd.to_numeric(sub_info["No."], errors="coerce").notna()
+    ].copy()
+
+    subject_info = {}
+    for _, row in sub_info.iterrows():
+        subject_id = int(row["No."])
+        subject_info[subject_id] = {
+            "gender": row["Gender"],
+            "age": row["Age"],
+        }
+    return subject_info
+
+
+def load_subject_info():
+    if DATASET == "SEED":
+        return load_seed_subject_info()
+    if DATASET == "SEED-france":
+        return load_cross_seed_subject_info("French_information .xlsx", "French_sub_info")
+    if DATASET == "SEED-germany":
+        return load_cross_seed_subject_info("German_information.xlsx", "German_sub_info")
+
+    return load_seed_subject_info()
+
+
+TRIALS = load_trials()
+SUBJECT_INFO = load_subject_info()
+print(f"Loaded {len(TRIALS)} usable trials for {DATASET}")
 
 
 metadata_rows = []
@@ -234,7 +401,7 @@ def preprocess_cnt_file(cnt_file):
     # VEOG/HEOG are eog, M1/M2 are misc, so they are not included
     raw.set_eeg_reference(ref_channels="average", projection=False, verbose=False)
 
-    # ICA for eye blink / eye movement removal
+    # ICA for eye blink, eye movement, and muscle-artifact removal.
     ica = ICA(
         n_components=0.99,
         method="fastica",
@@ -248,13 +415,23 @@ def preprocess_cnt_file(cnt_file):
 
     ica.fit(ica_raw, picks="eeg", decim=5, verbose=False)
 
-    bad_components = []
+    eog_components = []
     for eog_channel in EOG_CHANNELS:
         inds, scores = ica.find_bads_eog(raw, ch_name=eog_channel, verbose=False,
                                          measure="correlation", threshold=0.5)
-        bad_components.extend(inds)
+        eog_components.extend(inds)
 
-    ica.exclude = sorted(set(bad_components))
+    muscle_components = []
+    if ICA_REMOVE_MUSCLE:
+        muscle_components, muscle_scores = ica.find_bads_muscle(
+            raw,
+            threshold=ICA_MUSCLE_THRESHOLD,
+            verbose=False,
+        )
+
+    ica.exclude = sorted(set(eog_components + muscle_components))
+    print(f"ICA EOG components: {sorted(set(eog_components))}")
+    print(f"ICA muscle components: {muscle_components}")
     print(f"ICA components removed: {ica.exclude}")
 
     raw = ica.apply(raw, verbose=False)
@@ -268,19 +445,23 @@ def preprocess_cnt_file(cnt_file):
 
     file_metadata_rows = []
 
-    # segment into the 15 movie clip epochs
-    # start/end are stored as samples at 1000 Hz, so convert to seconds.
-    # This still works after resampling because MNE crop uses seconds.
-    for trial_id, (start_sample, end_sample, label) in enumerate(zip(START_POINTS, END_POINTS, LABELS), start=1):
-        start_sec = start_sample / 1000
-        end_sec = end_sample / 1000
+    # Segment into movie-clip epochs. Boundaries are recorded against the
+    # original 1000 Hz files, but MNE crop uses seconds after resampling.
+    for trial_info in TRIALS:
+        trial_id = trial_info["trial"]
+        label = trial_info["label"]
+        emotion = trial_info["emotion"]
+        start_sample = trial_info["start_sample_1000hz"]
+        end_sample = trial_info["end_sample_1000hz"]
+        start_sec = trial_info["start_sec"]
+        end_sec = trial_info["end_sec"]
 
         trial = raw.copy().crop(tmin=start_sec, tmax=end_sec, include_tmax=False)
         data = trial.get_data()
 
         epoch_file = (
             f"{subject_name}_{session_name}_"
-            f"trial-{trial_id:02d}_label-{label}_{EMOTION_NAMES[label]}.npy"
+            f"trial-{trial_id:02d}_label-{label}_{emotion}.npy"
         )
         epoch_file_path = os.path.join(EPOCH_PATH, epoch_file)
         np.save(epoch_file_path, data)
@@ -290,9 +471,17 @@ def preprocess_cnt_file(cnt_file):
             "subject_id": subject_id,
             "session": session_name,
             "session_id": session_id,
+            "dataset": DATASET,
             "trial": trial_id,
+            "trial_order": trial_info["trial_order"],
+            "source_trial": trial_info["source_trial"],
             "label": label,
-            "emotion": EMOTION_NAMES[label],
+            "source_label": trial_info["source_label"],
+            "emotion": emotion,
+            "stimulus_name": trial_info["stimulus_name"],
+            "arousal": trial_info["arousal"],
+            "pa": trial_info["pa"],
+            "na": trial_info["na"],
             "gender": SUBJECT_INFO.get(subject_id, {}).get("gender", np.nan),
             "age": SUBJECT_INFO.get(subject_id, {}).get("age", np.nan),
             "start_sample_1000hz": start_sample,
@@ -303,11 +492,21 @@ def preprocess_cnt_file(cnt_file):
             "resampled_sfreq": RESAMPLE_SFREQ,
             "filter": "zero-phase FIR 1-50 Hz; 50 Hz notch",
             "ica_max_iter": ICA_MAX_ITER,
+            "ica_remove_muscle": ICA_REMOVE_MUSCLE,
+            "ica_muscle_threshold": ICA_MUSCLE_THRESHOLD,
             "montage": "Neuroscan polar coordinates",
             "montage_position_approximations": "CB1=I1;CB2=I2",
             "bad_channel_std_multiplier": BAD_CHANNEL_STD_MULT,
             "bad_channels_interpolated": ";".join(bad_channels),
             "n_bad_channels_interpolated": len(bad_channels),
+            "ica_eog_components_removed": ";".join(
+                map(str, sorted(set(eog_components)))
+            ),
+            "n_ica_eog_components_removed": len(set(eog_components)),
+            "ica_muscle_components_removed": ";".join(
+                map(str, muscle_components)
+            ),
+            "n_ica_muscle_components_removed": len(muscle_components),
             "ica_components_removed": ";".join(map(str, ica.exclude)),
             "n_ica_components_removed": len(ica.exclude),
             "n_channels": data.shape[0],
@@ -316,7 +515,7 @@ def preprocess_cnt_file(cnt_file):
             "source_cnt": os.path.basename(cnt_file),
         })
 
-    print(f"Saved 15 epochs for {subject_name} {session_name}")
+    print(f"Saved {len(TRIALS)} epochs for {subject_name} {session_name}")
     return file_metadata_rows
 
 

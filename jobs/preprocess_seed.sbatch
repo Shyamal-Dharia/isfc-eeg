@@ -19,7 +19,10 @@ export MKL_NUM_THREADS="${SLURM_CPUS_PER_TASK}"
 export OPENBLAS_NUM_THREADS="${SLURM_CPUS_PER_TASK}"
 
 # One CNT file per array task.
+export DATASET="${DATASET:-SEED}"
+export OUTPUT_DATASET="${OUTPUT_DATASET:-${DATASET}}"
 export FILE_INDEX="${SLURM_ARRAY_TASK_ID}"
 export N_JOBS=1
 
+echo "Preprocessing ${DATASET} file index ${FILE_INDEX}"
 python ./src/preprocessing.py

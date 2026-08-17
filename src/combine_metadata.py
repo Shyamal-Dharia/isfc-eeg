@@ -4,8 +4,13 @@ import os
 import pandas as pd
 
 
-DATASET = "SEED"
-OUTPUT_PATH = os.path.join(os.getcwd(), "derivatives", "preprocessed", DATASET)
+DATASET = os.environ.get("DATASET", "SEED")
+OUTPUT_DATASET = os.environ.get("OUTPUT_DATASET", DATASET)
+PREPROCESSED_ROOT = os.environ.get(
+    "PREPROCESSED_ROOT",
+    os.path.join(os.getcwd(), "derivatives", "preprocessed"),
+)
+OUTPUT_PATH = os.path.join(PREPROCESSED_ROOT, OUTPUT_DATASET)
 METADATA_PARTS_PATH = os.path.join(OUTPUT_PATH, "metadata_parts")
 
 metadata_files = sorted(glob.glob(os.path.join(METADATA_PARTS_PATH, "*_metadata.csv")))
