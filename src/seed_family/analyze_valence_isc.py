@@ -50,9 +50,13 @@ from seed_vii.analyze_top3_emotion_differences import (
 )
 
 
-VALENCE_ORDER = ["negative", "neutral", "positive"]
+# fit_outcome treats the first entry as the model's reference level, so the
+# reference must lead this list and the formula is built from it. Neutral is the
+# reference because the question these datasets can answer is emotional-vs-neutral.
+VALENCE_ORDER = ["neutral", "negative", "positive"]
+REFERENCE = VALENCE_ORDER[0]
 FORMULA = (
-    "value ~ C(emotion, Treatment(reference='neutral'))"
+    f"value ~ C(emotion, Treatment(reference='{REFERENCE}'))"
     " + C(session_id) + duration_z"
 )
 REDUCED_FORMULA = "value ~ C(session_id) + duration_z"
@@ -76,6 +80,9 @@ def stimulus_table(metadata):
         .reset_index(drop=True)
     )
     table = table.rename(columns={"valence": "emotion"})
+    # Required by load_subject_stimulus_matrices; these datasets have no
+    # intensity ranking, so rank is just position within the category.
+    table["emotion_rank"] = table.groupby("emotion").cumcount() + 1
     table["reliable_high_segment_fraction"] = np.nan
     assert table["emotion"].isin(VALENCE_ORDER).all()
     return table
