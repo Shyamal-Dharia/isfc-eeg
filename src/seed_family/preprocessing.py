@@ -241,7 +241,8 @@ def read_cnt(path):
         )
 
 
-def preprocess_cnt_file(dataset, path, trials, subject_info, output_path):
+def preprocess_cnt_file(dataset, path, trials, subject_info, output_path,
+                        pipeline="v2"):
     subject_id, session_id = map(int, path.stem.split("_"))
     recording_stem = f"{dataset}_{path.stem}"
     n_trials = CONFIG[dataset]["n_trials"]
@@ -251,7 +252,7 @@ def preprocess_cnt_file(dataset, path, trials, subject_info, output_path):
     preprocessing = shared.preprocess_raw(
         raw,
         CHANNEL_ORDER,
-        pipeline="v2",
+        pipeline=pipeline,
         montage_path=MONTAGE_PATH,
     )
     raw = preprocessing["raw"]
@@ -319,7 +320,9 @@ def preprocess_cnt_file(dataset, path, trials, subject_info, output_path):
             "session": f"ses-{session_id:02d}",
             "session_id": session_id,
             "dataset": dataset,
-            "preprocessing_version": "v2_harmonized",
+            "preprocessing_version": (
+                "v2_harmonized" if pipeline == "v2" else "v3_iclabel"
+            ),
             "trial": clip_id,
             "trial_order": trial_order,
             "stimulus_id": stimulus_id,
@@ -363,8 +366,10 @@ def preprocess_cnt_file(dataset, path, trials, subject_info, output_path):
                 map(str, preprocessing["eog_components"])
             ),
             "n_ica_eog_components_removed": len(preprocessing["eog_components"]),
-            "ica_ecg_components_suspect": "",
-            "n_ica_ecg_components_suspect": 0,
+            "ica_ecg_components_suspect": ";".join(
+                map(str, preprocessing["ecg_components"])
+            ),
+            "n_ica_ecg_components_suspect": len(preprocessing["ecg_components"]),
             "ica_muscle_components_removed": ";".join(
                 map(str, preprocessing["muscle_components"])
             ),
@@ -438,6 +443,11 @@ def parse_args():
     )
     parser.add_argument("--check", action="store_true")
     parser.add_argument(
+        "--pipeline",
+        choices=("v2", "v3_iclabel"),
+        default=os.environ.get("PREPROCESSING_VERSION", "v2"),
+    )
+    parser.add_argument(
         "--output-root",
         type=Path,
         default=Path(
@@ -468,7 +478,9 @@ def main():
         selected = [paths[args.file_index - 1]]
 
     metadata = [
-        preprocess_cnt_file(dataset, path, trials, subject_info, output_path)
+        preprocess_cnt_file(
+            dataset, path, trials, subject_info, output_path, args.pipeline
+        )
         for path in selected
     ]
     if args.file_index is None:

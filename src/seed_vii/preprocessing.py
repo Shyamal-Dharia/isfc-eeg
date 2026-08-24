@@ -15,6 +15,7 @@ import mne
 import numpy as np
 import pandas as pd
 from mne.preprocessing import ICA
+from mne_icalabel import label_components
 from scipy.io import loadmat
 from scipy.stats import kurtosis
 
@@ -37,6 +38,19 @@ BAD_CHANNEL_NEIGHBOR_CORR = float(
     os.environ.get("BAD_CHANNEL_NEIGHBOR_CORR", "0.4")
 )
 ICA_EYE_THRESHOLD = float(os.environ.get("ICA_EYE_THRESHOLD", "0.8"))
+# ICLabel (pipeline "v3_iclabel"). ICLabel expects extended-Infomax components
+# from average-referenced data filtered 1-100 Hz, so that variant fits and labels
+# on a wideband copy and applies the resulting spatial filter to the 1-50 Hz
+# analysis signal. Components whose most likely class is neither brain nor other
+# are removed when that class probability reaches the threshold.
+ICLABEL_HIGH_HZ = float(os.environ.get("ICLABEL_HIGH_HZ", "100"))
+ICLABEL_THRESHOLD = float(os.environ.get("ICLABEL_THRESHOLD", "0.8"))
+ICLABEL_KEEP = {"brain", "other"}
+# ICLabel class strings as returned by mne-icalabel, mapped onto the metadata
+# fields the existing wrappers already write.
+ICLABEL_EYE = "eye blink"
+ICLABEL_MUSCLE = "muscle artifact"
+ICLABEL_HEART = "heart beat"
 ARTIFACT_WINDOW_PEAK_UV = float(
     os.environ.get("ARTIFACT_WINDOW_PEAK_UV", "500")
 )
@@ -356,8 +370,13 @@ def preprocess_raw(raw, channel_order, pipeline="v1", montage_path=None):
     )
     raw.set_montage(montage, on_missing="raise")
 
+    use_iclabel = pipeline == "v3_iclabel"
+    enhanced = pipeline in ("v2", "v3_iclabel")
+
     raw.resample(RESAMPLE_SFREQ, verbose=False)
     raw.notch_filter(freqs=50, picks="eeg", phase="zero", verbose=False)
+    # Snapshot before the analysis band-pass; ICLabel needs the wider band.
+    wideband = raw.copy() if use_iclabel else None
     raw.filter(
         l_freq=1.0,
         h_freq=50.0,
@@ -367,7 +386,6 @@ def preprocess_raw(raw, channel_order, pipeline="v1", montage_path=None):
         verbose=False,
     )
 
-    enhanced = pipeline == "v2"
     channel_qc_raw = representative_raw(raw, ICA_FIT_SECONDS) if enhanced else None
     bad_channels, bad_channel_reasons = detect_and_interpolate_bad_channels(
         raw,
@@ -380,74 +398,149 @@ def preprocess_raw(raw, channel_order, pipeline="v1", montage_path=None):
         verbose=False,
     )
 
-    ica_raw = representative_raw(raw, ICA_FIT_SECONDS) if enhanced else raw
+    if use_iclabel:
+        # Same bad channels, interpolation and average reference as the analysis
+        # signal, but band-passed 1-ICLABEL_HIGH_HZ so ICLabel sees the spectral
+        # range it was trained on.
+        wideband.info["bads"] = list(bad_channels)
+        if bad_channels:
+            wideband.interpolate_bads(reset_bads=True, verbose=False)
+        wideband.filter(
+            l_freq=1.0,
+            h_freq=ICLABEL_HIGH_HZ,
+            picks="eeg",
+            method="fir",
+            phase="zero",
+            verbose=False,
+        )
+        wideband.set_eeg_reference(
+            ref_channels="average",
+            projection=False,
+            verbose=False,
+        )
+
+    ica_raw = representative_raw(
+        wideband if use_iclabel else raw, ICA_FIT_SECONDS
+    ) if enhanced else raw
     if not enhanced and ICA_FIT_SECONDS > 0:
         ica_raw = raw.copy().crop(
             tmin=0,
             tmax=min(ICA_FIT_SECONDS, raw.times[-1]),
             include_tmax=False,
         )
-    ica_variance_threshold = 0.99
-    ica = ICA(
-        n_components=ica_variance_threshold,
-        method="fastica",
-        random_state=42,
-        max_iter=ICA_MAX_ITER,
-    )
-    try:
+    iclabel_labels = []
+    iclabel_probabilities = []
+    eog_components = []
+    ecg_components = []
+    muscle_components = []
+    eog_scores = {"VEOG": np.array([]), "HEOG": np.array([])}
+    ecg_scores = np.array([])
+    muscle_scores = np.array([])
+
+    if use_iclabel:
+        # ICLabel expects an extended-Infomax decomposition. Fit at the data
+        # rank: average reference removes one dimension and every interpolated
+        # channel removes another, so a variance target would ask for components
+        # the data cannot support.
+        ica_variance_threshold = float("nan")
+        n_eeg = len(mne.pick_types(ica_raw.info, eeg=True))
+        # Interpolated channels are linear combinations of their neighbours and
+        # the average reference removes one more dimension, so cap the estimate.
+        rank_ceiling = n_eeg - len(bad_channels) - 1
+        rank = min(
+            int(mne.compute_rank(ica_raw, rank=None, verbose=False)["eeg"]),
+            int(rank_ceiling),
+        )
+        ica = ICA(
+            n_components=int(rank),
+            method="infomax",
+            fit_params=dict(extended=True),
+            random_state=42,
+            max_iter=ICA_MAX_ITER,
+        )
         ica.fit(ica_raw, picks="eeg", decim=5, verbose=False)
-    except RuntimeError as error:
-        if "threshold results in 1 component" not in str(error):
-            raise
-        # ponytail: MNE cannot fit one-component ICA; its documented remedy is
-        # a higher variance target. This deterministic fallback changes no
-        # recording whose 99% target already retains at least two components.
-        ica_variance_threshold = 0.999
+
+        labelling = label_components(ica_raw, ica, method="iclabel")
+        iclabel_labels = list(labelling["labels"])
+        iclabel_probabilities = np.asarray(labelling["y_pred_proba"]).tolist()
+        excluded = [
+            index
+            for index, (name, probability) in enumerate(
+                zip(iclabel_labels, iclabel_probabilities)
+            )
+            if name not in ICLABEL_KEEP and probability >= ICLABEL_THRESHOLD
+        ]
+        # Report against the same metadata fields the v2 wrappers already write.
+        chosen = set(excluded)
+        eog_components = [i for i in chosen if iclabel_labels[i] == ICLABEL_EYE]
+        muscle_components = [
+            i for i in chosen if iclabel_labels[i] == ICLABEL_MUSCLE
+        ]
+        ecg_components = [i for i in chosen if iclabel_labels[i] == ICLABEL_HEART]
+        ica.exclude = sorted(chosen)
+    else:
+        ica_variance_threshold = 0.99
         ica = ICA(
             n_components=ica_variance_threshold,
             method="fastica",
             random_state=42,
             max_iter=ICA_MAX_ITER,
         )
-        ica.fit(ica_raw, picks="eeg", decim=5, verbose=False)
+        try:
+            ica.fit(ica_raw, picks="eeg", decim=5, verbose=False)
+        except RuntimeError as error:
+            if "threshold results in 1 component" not in str(error):
+                raise
+            # ponytail: MNE cannot fit one-component ICA; its documented remedy is
+            # a higher variance target. This deterministic fallback changes no
+            # recording whose 99% target already retains at least two components.
+            ica_variance_threshold = 0.999
+            ica = ICA(
+                n_components=ica_variance_threshold,
+                method="fastica",
+                random_state=42,
+                max_iter=ICA_MAX_ITER,
+            )
+            ica.fit(ica_raw, picks="eeg", decim=5, verbose=False)
 
-    eog_components = []
-    eog_scores = {"VEOG": np.array([]), "HEOG": np.array([])}
-    for channel in ("VEOG", "HEOG"):
-        if channel not in raw.ch_names:
-            continue
-        components, scores = ica.find_bads_eog(
-            raw,
-            ch_name=channel,
-            measure="correlation",
-            threshold=ICA_EYE_THRESHOLD,
-            verbose=False,
-        )
-        eog_components.extend(components)
-        eog_scores[channel] = scores
+        eog_components = []
+        eog_scores = {"VEOG": np.array([]), "HEOG": np.array([])}
+        for channel in ("VEOG", "HEOG"):
+            if channel not in raw.ch_names:
+                continue
+            components, scores = ica.find_bads_eog(
+                raw,
+                ch_name=channel,
+                measure="correlation",
+                threshold=ICA_EYE_THRESHOLD,
+                verbose=False,
+            )
+            eog_components.extend(components)
+            eog_scores[channel] = scores
 
-    ecg_components = []
-    ecg_scores = np.array([])
-    if enhanced and "ECG" in raw.ch_names:
-        ecg_components, ecg_scores = ica.find_bads_ecg(
-            raw,
-            ch_name="ECG",
-            method="correlation",
-            measure="zscore",
-            threshold="auto",
-            verbose=False,
-        )
+        ecg_components = []
+        ecg_scores = np.array([])
+        if enhanced and "ECG" in raw.ch_names:
+            ecg_components, ecg_scores = ica.find_bads_ecg(
+                raw,
+                ch_name="ECG",
+                method="correlation",
+                measure="zscore",
+                threshold="auto",
+                verbose=False,
+            )
 
-    muscle_components = []
-    muscle_scores = np.array([])
-    if ICA_REMOVE_MUSCLE:
-        muscle_components, muscle_scores = ica.find_bads_muscle(
-            raw,
-            threshold=ICA_MUSCLE_THRESHOLD,
-            verbose=False,
-        )
+        muscle_components = []
+        muscle_scores = np.array([])
+        if ICA_REMOVE_MUSCLE:
+            muscle_components, muscle_scores = ica.find_bads_muscle(
+                raw,
+                threshold=ICA_MUSCLE_THRESHOLD,
+                verbose=False,
+            )
 
-    ica.exclude = sorted(set(eog_components + muscle_components))
+    if not use_iclabel:
+        ica.exclude = sorted(set(eog_components + muscle_components))
     removed_variance = 0.0
     if ica.exclude:
         removed_variance = ica.get_explained_variance_ratio(
@@ -477,6 +570,10 @@ def preprocess_raw(raw, channel_order, pipeline="v1", montage_path=None):
             "eog_heog": eog_scores["HEOG"],
             "ecg": ecg_scores,
             "muscle": muscle_scores,
+            "iclabel_labels": np.asarray(iclabel_labels, dtype=object),
+            "iclabel_probabilities": np.asarray(
+                iclabel_probabilities, dtype=float
+            ),
         },
         "bad_channels": bad_channels,
         "bad_channel_reasons": bad_channel_reasons,
@@ -488,6 +585,8 @@ def preprocess_raw(raw, channel_order, pipeline="v1", montage_path=None):
         "ica_variance_threshold": ica_variance_threshold,
         "ica_removed_variance": removed_variance,
         "muscle_suspect_annotations": muscle_suspect_annotations,
+        "iclabel_labels": iclabel_labels,
+        "iclabel_probabilities": iclabel_probabilities,
     }
 
 
@@ -533,7 +632,7 @@ def preprocess_cnt_file(
 
     qc_file = ""
     ica_file = ""
-    if pipeline == "v2":
+    if pipeline in ("v2", "v3_iclabel"):
         qc_file = Path("qc") / f"{recording_stem}_ica_scores.npz"
         ica_file = Path("qc") / f"{recording_stem}-ica.fif"
         np.savez_compressed(
@@ -587,7 +686,7 @@ def preprocess_cnt_file(
         artifact_mask = np.zeros(0, dtype=bool)
         muscle_suspect_mask_file = ""
         muscle_suspect_mask = np.zeros(0, dtype=bool)
-        if pipeline == "v2":
+        if pipeline in ("v2", "v3_iclabel"):
             artifact_mask = fixed_window_artifact_mask(data, RESAMPLE_SFREQ)
             muscle_suspect_mask = annotation_window_mask(
                 preprocessing["muscle_suspect_annotations"],
@@ -639,9 +738,13 @@ def preprocess_cnt_file(
             "continuous_label_max": label_values.max(),
             "ica_fit_seconds": ICA_FIT_SECONDS,
             "ica_fit_sampling": (
-                "uniform_chunks" if pipeline == "v2" else "recording_start"
+                "uniform_chunks"
+                if pipeline in ("v2", "v3_iclabel")
+                else "recording_start"
             ),
-            "ica_fit_chunks": ICA_FIT_CHUNKS if pipeline == "v2" else 1,
+            "ica_fit_chunks": (
+                ICA_FIT_CHUNKS if pipeline in ("v2", "v3_iclabel") else 1
+            ),
             "ica_max_iter": ICA_MAX_ITER,
             "ica_remove_muscle": ICA_REMOVE_MUSCLE,
             "ica_eye_threshold": ICA_EYE_THRESHOLD,
@@ -791,7 +894,7 @@ def parse_args():
     )
     parser.add_argument(
         "--pipeline",
-        choices=("v1", "v2"),
+        choices=("v1", "v2", "v3_iclabel"),
         default=os.environ.get("PREPROCESSING_VERSION", "v1"),
         help="Use the original pipeline or the opt-in artifact-QC pipeline.",
     )
@@ -817,7 +920,9 @@ def parse_args():
 def main():
     args = parse_args()
     output_dataset = args.output_dataset or (
-        "SEED_VII_v2" if args.pipeline == "v2" else "SEED_VII"
+        {"v2": "SEED_VII_v2", "v3_iclabel": "SEED_VII_v3_iclabel"}.get(
+            args.pipeline, "SEED_VII"
+        )
     )
     output_path = args.output_root / output_dataset
     cnt_files = sorted_cnt_files()
@@ -831,7 +936,7 @@ def main():
 
     for directory in ("epochs", "continuous_labels", "metadata_parts"):
         (output_path / directory).mkdir(parents=True, exist_ok=True)
-    if args.pipeline == "v2":
+    if args.pipeline in ("v2", "v3_iclabel"):
         for directory in ("artifact_masks", "qc"):
             (output_path / directory).mkdir(parents=True, exist_ok=True)
 

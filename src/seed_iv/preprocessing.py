@@ -85,7 +85,7 @@ def session_raw(path, channels):
     return raw, boundaries, lengths
 
 
-def preprocess_mat_file(path, channels, output_path):
+def preprocess_mat_file(path, channels, output_path, pipeline="v2"):
     subject_id, session_id = parse_recording(path)
     recording_stem = f"{path.stem}_session-{session_id}"
     print(f"\nReading {path}", flush=True)
@@ -93,7 +93,7 @@ def preprocess_mat_file(path, channels, output_path):
     preprocessing = shared.preprocess_raw(
         raw,
         channels,
-        pipeline="v2",
+        pipeline=pipeline,
         montage_path=MONTAGE_PATH,
     )
     raw = preprocessing["raw"]
@@ -162,7 +162,9 @@ def preprocess_mat_file(path, channels, output_path):
             "session": f"ses-{session_id:02d}",
             "session_id": session_id,
             "dataset": "SEED_IV",
-            "preprocessing_version": "v2_harmonized",
+            "preprocessing_version": (
+                "v2_harmonized" if pipeline == "v2" else "v3_iclabel"
+            ),
             "trial": stimulus_id,
             "trial_order": trial_order,
             "stimulus_id": stimulus_id,
@@ -193,10 +195,17 @@ def preprocess_mat_file(path, channels, output_path):
             "bad_channels_kurtosis_correlation": ";".join(
                 preprocessing["bad_channel_reasons"]["kurtosis_correlation"]
             ),
-            "ica_eog_components_removed": "",
-            "n_ica_eog_components_removed": 0,
-            "ica_ecg_components_suspect": "",
-            "n_ica_ecg_components_suspect": 0,
+            # Empty under v2 (SEED-IV ships no EOG/ECG channels), but ICLabel
+            # identifies ocular and cardiac components from topography and
+            # spectrum, so report whatever the pipeline actually removed.
+            "ica_eog_components_removed": ";".join(
+                map(str, preprocessing["eog_components"])
+            ),
+            "n_ica_eog_components_removed": len(preprocessing["eog_components"]),
+            "ica_ecg_components_suspect": ";".join(
+                map(str, preprocessing["ecg_components"])
+            ),
+            "n_ica_ecg_components_suspect": len(preprocessing["ecg_components"]),
             "ica_muscle_components_removed": ";".join(
                 map(str, preprocessing["muscle_components"])
             ),
@@ -290,6 +299,11 @@ def parse_args():
     )
     parser.add_argument("--check", action="store_true")
     parser.add_argument(
+        "--pipeline",
+        choices=("v2", "v3_iclabel"),
+        default=os.environ.get("PREPROCESSING_VERSION", "v2"),
+    )
+    parser.add_argument(
         "--output-root",
         type=Path,
         default=Path(
@@ -324,7 +338,7 @@ def main():
         selected_paths = [paths[args.file_index - 1]]
 
     metadata = [
-        preprocess_mat_file(path, channels, output_path)
+        preprocess_mat_file(path, channels, output_path, args.pipeline)
         for path in selected_paths
     ]
     if args.file_index is None:
