@@ -1,6 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=nbs
-#SBATCH --account=def-cevacu
+#SBATCH --account=rrg-cevacu
+#SBATCH --gpus-per-node=1
 #SBATCH --partition=compute
 #SBATCH --nodes=1
 #SBATCH --cpus-per-task=16
@@ -22,5 +23,6 @@ DS="${1:?dataset}"
 for MEAS in fc; do
   echo "########## ${DS} ${MEAS}"
   python -u src/analyze_nbs.py --dataset "${DS}" --measure "${MEAS}" \
-      --primary-p 0.01 --permutations 5000 --demean || echo "FAILED ${DS} ${MEAS}"
+      --version "${VERSION:-v3_iclabel}" \
+      --primary-p 0.01 --permutations 5000 ${DEMEAN:---demean} || echo "FAILED ${DS} ${MEAS}"
 done

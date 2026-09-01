@@ -1,6 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=fc-hubness
-#SBATCH --account=def-cevacu
+#SBATCH --account=rrg-cevacu
+#SBATCH --gpus-per-node=1
 #SBATCH --partition=compute
 #SBATCH --nodes=1
 #SBATCH --cpus-per-task=16
@@ -19,7 +20,7 @@ export MPLCONFIGDIR="${MPLCONFIGDIR:-${XDG_CACHE_HOME}/matplotlib}"
 export MNE_DONTWRITE_HOME=true
 mkdir -p "${MPLCONFIGDIR}" /scratch/shyamal/eeg/isfc-eeg/logs
 DS="${1:?dataset}"
-for V in v2 v3_iclabel; do
+for V in ${VERSIONS:-v2 v3_iclabel}; do
   for SD in 1 2; do
     echo "########## ${DS} ${V} ${SD}SD"
     python -u src/analyze_fc_hubness.py --dataset "${DS}" --version "${V}" \

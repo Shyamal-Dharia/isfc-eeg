@@ -1,6 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=compare-iclabel-isc
-#SBATCH --account=def-cevacu
+#SBATCH --account=rrg-cevacu
+#SBATCH --gpus-per-node=1
 #SBATCH --partition=compute
 #SBATCH --nodes=1
 #SBATCH --cpus-per-task=16
@@ -29,7 +30,7 @@ PRE=/scratch/shyamal/eeg/isfc-eeg/derivatives/preprocessed
 OUT=/scratch/shyamal/eeg/isfc-eeg/derivatives/connectivity/ICLABEL_COMPARISON
 DS="${1:?Usage: sbatch $0 <dataset>}"
 
-for VER in v2 v3_iclabel; do
+for VER in ${VERSIONS:-v2 v3_iclabel}; do
     SRC="${PRE}/${DS}_${VER}"
     if [ ! -f "${SRC}/metadata.csv" ]; then
         echo "SKIP ${DS} ${VER}: no metadata at ${SRC}"; continue

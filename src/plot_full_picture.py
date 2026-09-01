@@ -15,9 +15,11 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 COMPARISON = ROOT / "derivatives/connectivity/ICLABEL_COMPARISON"
 OUTPUT = COMPARISON / "figures"
-DATASETS = ["SEED_VII", "SEED_V", "SEED_IV", "SEED", "SEED-france", "SEED-germany"]
+DATASETS = ["SEED_VII", "SEED_V", "SEED_IV", "SEED", "SEED-france", "SEED-germany",
+      "SEED_MYA"]
 LABEL = {"SEED_VII": "SEED-VII", "SEED_V": "SEED-V", "SEED_IV": "SEED-IV",
-         "SEED": "SEED", "SEED-france": "SEED-france", "SEED-germany": "SEED-germany"}
+         "SEED": "SEED", "SEED-france": "SEED-france", "SEED-germany": "SEED-germany",
+         "SEED_MYA": "SEED-MYA"}
 BANDS = ["delta", "theta", "alpha", "beta", "gamma"]
 MEASURES = [
     ("same-channel ISC", "isfc_scalar_omnibus.csv", "same_channel_mean_z"),
@@ -25,7 +27,8 @@ MEASURES = [
     ("within-subject |FC|", "fc_scalar_omnibus.csv", "within_subject_mean_abs_z"),
 ]
 ALL_VERSIONS = [("v2", "v2  (FastICA + thresholds)"),
-                ("v3_iclabel", "v3  (Infomax + ICLabel)")]
+                ("v3_iclabel", "v3  (Infomax + ICLabel)"),
+                ("v4", "v4  (full-length fit + ASR 20)")]
 INK, MUTED = "#1a1a1a", "#6b6b6b"
 
 
@@ -93,8 +96,9 @@ def main():
             for sp in ax.spines.values():
                 sp.set_visible(False)
             n = int((grid < .05).sum())
-            title = (f"{n} of 30 bands x datasets reached significance"
-                     if len(VERSIONS) == 1 else f"{vlabel}   —   {n}/30 corrected")
+            total = len(DATASETS) * len(BANDS)
+            title = (f"{n} of {total} bands x datasets reached significance"
+                     if len(VERSIONS) == 1 else f"{vlabel}   —   {n}/{total} corrected")
             ax.set_title(title, fontsize=9.5, color=MUTED)
             if col == 0:
                 ax.text(-0.42, 0.5, mlabel, transform=ax.transAxes, rotation=90,

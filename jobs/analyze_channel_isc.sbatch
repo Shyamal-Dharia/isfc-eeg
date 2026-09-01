@@ -1,6 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=channel-isc
-#SBATCH --account=def-cevacu
+#SBATCH --account=rrg-cevacu
+#SBATCH --gpus-per-node=1
 #SBATCH --partition=compute
 #SBATCH --nodes=1
 #SBATCH --cpus-per-task=16
@@ -18,4 +19,5 @@ export XDG_CACHE_HOME="${XDG_CACHE_HOME:-/scratch/shyamal/eeg/isfc-eeg/.cache}"
 export MPLCONFIGDIR="${MPLCONFIGDIR:-${XDG_CACHE_HOME}/matplotlib}"
 export MNE_DONTWRITE_HOME=true
 mkdir -p "${MPLCONFIGDIR}" /scratch/shyamal/eeg/isfc-eeg/logs
-python -u src/analyze_channel_isc.py --dataset "${1:?dataset}" --bands "${2:-all}"
+python -u src/analyze_channel_isc.py --dataset "${1:?dataset}" --bands "${2:-all}" \
+    --version "${VERSION:-v3_iclabel}"

@@ -14,7 +14,11 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 C = ROOT / "derivatives/connectivity/ICLABEL_COMPARISON"
 OUT = C / "figures"
-DS = ["SEED_VII", "SEED_V", "SEED_IV", "SEED", "SEED-france", "SEED-germany"]
+# Preprocessing variant to read; the figure names carry it when it is not v3.
+VERSION = os.environ.get("VERSION", "v3_iclabel")
+SUFFIX = "" if VERSION == "v3_iclabel" else f"_{VERSION}"
+DS = ["SEED_VII", "SEED_V", "SEED_IV", "SEED", "SEED-france", "SEED-germany",
+      "SEED_MYA"]
 NICE = {d: d.replace("_", "-") for d in DS}
 INK, MUTED = "#1a1a1a", "#6b6b6b"
 ISC_C, FC_C = "#1d6f42", "#8c3d6b"          # between-person, within-person
@@ -22,7 +26,7 @@ NEUTRAL_EDGE = "#1a1a1a"
 
 
 def load(dataset, kind, band):
-    f = C / dataset / "v3_iclabel" / (
+    f = C / dataset / VERSION / (
         "isfc_scalar_adjusted_means.csv" if kind == "isc"
         else "fc_scalar_adjusted_means.csv")
     metric = "same_channel_mean_z" if kind == "isc" else "within_subject_mean_abs_z"
@@ -34,7 +38,7 @@ def load(dataset, kind, band):
 
 
 def omnibus(dataset, kind, band):
-    f = C / dataset / "v3_iclabel" / (
+    f = C / dataset / VERSION / (
         "isfc_scalar_omnibus.csv" if kind == "isc" else "fc_scalar_omnibus.csv")
     metric = "same_channel_mean_z" if kind == "isc" else "within_subject_mean_abs_z"
     d = pd.read_csv(f)
@@ -44,6 +48,7 @@ def omnibus(dataset, kind, band):
 
 def save(fig, name):
     OUT.mkdir(parents=True, exist_ok=True)
+    name = name.replace(".png", f"{SUFFIX}.png")
     fig.savefig(OUT / name, dpi=300, bbox_inches="tight")
     plt.close(fig)
     print(f"wrote {OUT / name}")

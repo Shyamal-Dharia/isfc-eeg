@@ -54,7 +54,8 @@ MEASURES = {
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--version", default="v3_iclabel", choices=["v2", "v3_iclabel"])
+    p.add_argument("--version", default="v3_iclabel",
+                   choices=["v2", "v3_iclabel", "v4"])
     p.add_argument("--measure", default="isc", choices=sorted(MEASURES))
     return p.parse_args()
 

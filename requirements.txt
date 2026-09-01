@@ -17,4 +17,26 @@ statsmodels==0.14.6
 # and the same fix again a few lines down, which otherwise makes mu/sig arrays:
 #   sed -i 's|/ np.diff(opt_bounds)$|/ np.diff(opt_bounds)[0]|' \
 #     .venv/lib/python3.11/site-packages/asrpy/asr_utils.py
+# A third fix, needed once ASR runs over every dataset: block_covariance sizes
+# its accumulator from arange(0, n_times-1, window) but indexes with
+# arange(k, n_times+k-2, window). The two differ by one block for some n_times
+# and the reshape raises "cannot reshape array of size N into shape (B, n_ch^2)".
+# Clamp idx_range to the accumulator's block count, repeating the last sample as
+# the surrounding np.minimum already does:
+#   python - <<'EOF'
+#   from pathlib import Path
+#   p = Path(".venv/lib/python3.11/site-packages/asrpy/asr_utils.py")
+#   s = p.read_text()
+#   s = s.replace("    U = np.zeros([len(np.arange(0, n_times - 1, window)), n_ch**2])",
+#                 "    n_blocks = len(np.arange(0, n_times - 1, window))\n"
+#                 "    U = np.zeros([n_blocks, n_ch**2])")
+#   s = s.replace("        U = U + np.reshape(data[idx_range]",
+#                 "        if len(idx_range) > n_blocks:\n"
+#                 "            idx_range = idx_range[:n_blocks]\n"
+#                 "        elif len(idx_range) < n_blocks:\n"
+#                 "            idx_range = np.concatenate([idx_range, np.full(\n"
+#                 "                n_blocks - len(idx_range), n_times - 1, dtype=int)])\n"
+#                 "        U = U + np.reshape(data[idx_range]")
+#   p.write_text(s)
+#   EOF
 asrpy==0.0.8
