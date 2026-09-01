@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = [
     ROOT / "derivatives/connectivity/ICLABEL_COMPARISON/figures",
     ROOT / "derivatives/connectivity/CROSS_DATASET_SEED_IV_V_VII",
+    ROOT / "derivatives/connectivity/V4_ICA_SWEEP",
 ]
 DEST = ROOT / "figures"
 MAX_WIDTH = 1400

@@ -6,3 +6,15 @@ pandas==3.0.0
 scikit-learn==1.8.0
 scipy==1.17.0
 statsmodels==0.14.6
+
+# ASR for the v4 preprocessing arm. asrpy 0.0.8 is the latest release and is
+# broken under numpy>=2: asr_utils.fit_eeg_distribution does
+#   max_width = np.diff(quants)          # shape (1,)
+# then int(np.round(n * max_width)), which numpy 2 refuses to convert. After
+# installing, apply the one-line fix:
+#   sed -i 's/^    max_width = np.diff(quants)$/    max_width = np.diff(quants)[0]/' \
+#     .venv/lib/python3.11/site-packages/asrpy/asr_utils.py
+# and the same fix again a few lines down, which otherwise makes mu/sig arrays:
+#   sed -i 's|/ np.diff(opt_bounds)$|/ np.diff(opt_bounds)[0]|' \
+#     .venv/lib/python3.11/site-packages/asrpy/asr_utils.py
+asrpy==0.0.8

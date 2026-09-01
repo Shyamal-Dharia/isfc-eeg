@@ -30,6 +30,13 @@ CONTINUOUS_LABEL_INTERVAL_SEC = 4.0
 ICA_FIT_SECONDS = float(os.environ.get("ICA_FIT_SECONDS", "300"))
 ICA_FIT_CHUNKS = int(os.environ.get("ICA_FIT_CHUNKS", "10"))
 ICA_MAX_ITER = int(os.environ.get("ICA_MAX_ITER", "1000"))
+# "infomax" is the extended-Infomax decomposition ICLabel was trained on.
+# "amica" swaps in pamica's AMICA and exports it as an mne ICA, so ICLabel
+# scores both the same way and only the decomposition differs.
+ICA_METHOD = os.environ.get("ICA_METHOD", "infomax")
+AMICA_DEVICE = os.environ.get("AMICA_DEVICE", "cuda")
+AMICA_MAX_ITER = int(os.environ.get("AMICA_MAX_ITER", "2000"))
+AMICA_N_MIX = int(os.environ.get("AMICA_N_MIX", "3"))
 ICA_REMOVE_MUSCLE = os.environ.get("ICA_REMOVE_MUSCLE", "1") == "1"
 ICA_MUSCLE_THRESHOLD = float(os.environ.get("ICA_MUSCLE_THRESHOLD", "0.8"))
 BAD_CHANNEL_STD_MULT = float(os.environ.get("BAD_CHANNEL_STD_MULT", "8"))
@@ -57,6 +64,13 @@ ARTIFACT_WINDOW_PEAK_UV = float(
 ARTIFACT_WINDOW_FLAT_UV = float(
     os.environ.get("ARTIFACT_WINDOW_FLAT_UV", "0.5")
 )
+# Artifact Subspace Reconstruction, applied after the average reference and
+# before ICA. 0 disables it (v2 / v3_iclabel). It repairs high-variance
+# transients in place rather than rejecting the window, which mainly matters
+# here because large bursts otherwise dominate the ICA solution. Chang, Hsu,
+# Pion-Tonachini & Jung report 20-30 as the useful range when ASR is used as
+# ICA preprocessing; the aggressive k=5 of clean_artifacts removes brain signal.
+ASR_CUTOFF = float(os.environ.get("ASR_CUTOFF", "0"))
 MUSCLE_ANNOTATION_THRESHOLD = float(
     os.environ.get("MUSCLE_ANNOTATION_THRESHOLD", "4")
 )
@@ -314,6 +328,71 @@ def representative_raw(raw, total_seconds, chunks=ICA_FIT_CHUNKS):
     return mne.concatenate_raws(pieces, preload=True, verbose=False)
 
 
+def apply_asr(signal, cutoff=None):
+    """Clean `signal` in place with ASR; return the fraction of variance changed.
+
+    Calibration segments are found by asrpy itself from the quietest parts of
+    the recording, so this needs no separate rest block.
+    """
+    from asrpy import ASR
+
+    cutoff = ASR_CUTOFF if cutoff is None else cutoff
+    picks = mne.pick_types(signal.info, eeg=True)
+    before = signal.get_data(picks=picks)
+    asr = ASR(sfreq=float(signal.info["sfreq"]), cutoff=cutoff)
+    asr.fit(signal, picks="eeg")
+    cleaned = asr.transform(signal, picks="eeg")
+    signal._data[picks] = cleaned.get_data(picks=picks)
+    after = signal.get_data(picks=picks)
+    denominator = np.var(before, axis=1)
+    keep = denominator > 0
+    if not np.any(keep):
+        return 0.0
+    return float(np.mean(1.0 - np.var(after, axis=1)[keep] / denominator[keep]))
+
+
+def fit_amica(ica_raw, rank):
+    """Fit AMICA on `ica_raw` and return it as an `mne.preprocessing.ICA`.
+
+    pamica's wrapper exports the decomposition into a real MNE ICA object --
+    orthonormal `pca_components_` plus the AMICA unmixing matrix -- so
+    `label_components` scores it exactly as it scores the Infomax arm and the
+    two are comparable. `pcakeep` sizes the model to the same data rank the
+    Infomax arm uses. Unlike `ICA.fit(decim=5)` this consumes every sample,
+    which is the setting AMICA is normally run at.
+    """
+    from pamica.mne_compat import AMICAICA
+    from pamica.torch_impl.utils import setup_device
+
+    # setup_device falls back to CPU when the requested accelerator is missing.
+    # That is an ~8x slowdown with no other signal, so refuse it rather than
+    # silently produce an arm whose cost cannot be compared.
+    device = setup_device(AMICA_DEVICE)
+    if AMICA_DEVICE != "cpu" and device.type == "cpu":
+        raise RuntimeError(
+            f"AMICA_DEVICE={AMICA_DEVICE!r} requested but resolved to CPU; "
+            "no accelerator is visible to torch."
+        )
+    print(f"AMICA fitting on {device}", flush=True)
+
+    amica = AMICAICA(
+        n_models=1,
+        n_mix=AMICA_N_MIX,
+        random_state=42,
+        device=device,
+        verbose=False,
+    )
+    amica.fit(
+        ica_raw,
+        picks="eeg",
+        pcakeep=int(rank),
+        max_iter=AMICA_MAX_ITER,
+    )
+    if not amica.converged_:
+        raise RuntimeError(f"AMICA fit degenerate: {amica.stop_reason_}")
+    return amica.to_mne_ica()
+
+
 def fixed_window_artifact_mask(data, sfreq):
     samples_per_window = int(round(CONTINUOUS_LABEL_INTERVAL_SEC * sfreq))
     n_windows = data.shape[1] // samples_per_window
@@ -397,6 +476,7 @@ def preprocess_raw(raw, channel_order, pipeline="v1", montage_path=None):
         projection=False,
         verbose=False,
     )
+    asr_variance_removed = apply_asr(raw) if ASR_CUTOFF > 0 else float("nan")
 
     if use_iclabel:
         # Same bad channels, interpolation and average reference as the analysis
@@ -418,6 +498,8 @@ def preprocess_raw(raw, channel_order, pipeline="v1", montage_path=None):
             projection=False,
             verbose=False,
         )
+        if ASR_CUTOFF > 0:
+            apply_asr(wideband)
 
     ica_raw = representative_raw(
         wideband if use_iclabel else raw, ICA_FIT_SECONDS
@@ -451,14 +533,17 @@ def preprocess_raw(raw, channel_order, pipeline="v1", montage_path=None):
             int(mne.compute_rank(ica_raw, rank=None, verbose=False)["eeg"]),
             int(rank_ceiling),
         )
-        ica = ICA(
-            n_components=int(rank),
-            method="infomax",
-            fit_params=dict(extended=True),
-            random_state=42,
-            max_iter=ICA_MAX_ITER,
-        )
-        ica.fit(ica_raw, picks="eeg", decim=5, verbose=False)
+        if ICA_METHOD == "amica":
+            ica = fit_amica(ica_raw, rank)
+        else:
+            ica = ICA(
+                n_components=int(rank),
+                method="infomax",
+                fit_params=dict(extended=True),
+                random_state=42,
+                max_iter=ICA_MAX_ITER,
+            )
+            ica.fit(ica_raw, picks="eeg", decim=5, verbose=False)
 
         labelling = label_components(ica_raw, ica, method="iclabel")
         iclabel_labels = list(labelling["labels"])
@@ -584,6 +669,8 @@ def preprocess_raw(raw, channel_order, pipeline="v1", montage_path=None):
         "ica_n_components": ica.n_components_,
         "ica_variance_threshold": ica_variance_threshold,
         "ica_removed_variance": removed_variance,
+        "asr_cutoff": ASR_CUTOFF,
+        "asr_variance_removed": asr_variance_removed,
         "muscle_suspect_annotations": muscle_suspect_annotations,
         "iclabel_labels": iclabel_labels,
         "iclabel_probabilities": iclabel_probabilities,
@@ -736,6 +823,9 @@ def preprocess_cnt_file(
             "unlabeled_tail_sec": max(0.0, duration_sec - labeled_duration_sec),
             "continuous_label_min": label_values.min(),
             "continuous_label_max": label_values.max(),
+            "asr_cutoff": ASR_CUTOFF,
+            "asr_variance_removed": preprocessing["asr_variance_removed"],
+            "ica_method": ICA_METHOD,
             "ica_fit_seconds": ICA_FIT_SECONDS,
             "ica_fit_sampling": (
                 "uniform_chunks"

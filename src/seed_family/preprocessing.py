@@ -1,4 +1,4 @@
-"""v2 preprocessing for SEED, SEED-france and SEED-germany.
+"""v2 preprocessing for SEED, SEED-france, SEED-germany and SEED-MYA.
 
 These three datasets were previously only available under the v1 pipeline, which
 cannot be pooled with the harmonized SEED-VII / SEED-V / SEED-IV models. This
@@ -15,6 +15,14 @@ Two dataset facts differ from SEED-IV/V/VII and are recorded in the metadata:
 * The same film clips are shown in every session, so `clip_id` (film identity)
   and `stimulus_id` (session-specific cell used for ISC extraction) differ.
   Clip-level random effects must key on `clip_id`.
+
+SEED-MYA joins the same v2/v3 sequence but differs from the other three on both
+counts above, so it takes its own trial loader:
+
+* Clip boundaries come from the CNT trigger markers rather than a workbook or
+  `time.txt`; the dataset ships no information workbook at all.
+* Each session shows its own 15 films (45 in total), so `clip_id` is
+  session-scoped and equals `stimulus_id` here.
 """
 
 import argparse
@@ -77,7 +85,20 @@ CONFIG = {
         "n_recordings": 20,
         "workbook": ("German_information.xlsx", "German_exp_info", "German_sub_info"),
     },
+    "SEED_MYA": {
+        "raw_subdir": "Myanmar/01-EEG-raw",
+        "n_trials": 15,
+        "n_recordings": 60,
+        "workbook": None,
+    },
 }
+
+# SEED-MYA ships no information workbook, so the clip order is taken from the
+# released DE features: every one of the 60 recordings carries the identical
+# sequence, five each of positive/neutral/negative. Source labels follow the
+# SEED -1/0/+1 convention (confirmed by the authors' `label_list ... + 1`), so
+# these are already shifted to the 0/1/2 convention used here.
+MYA_LABEL_SEQUENCE = [2, 1, 0] * 5
 
 
 def data_path(dataset):
@@ -191,10 +212,72 @@ def load_cross_seed_trials(dataset):
     return rows
 
 
-def load_trials(dataset):
-    trials = (
-        load_seed_trials() if dataset == "SEED" else load_cross_seed_trials(dataset)
-    )
+def load_mya_trials(path):
+    """SEED-MYA clip boundaries come from the CNT trigger markers.
+
+    This dataset ships no information workbook, but each recording carries 15
+    '1' (clip onset) and 15 '2' (clip offset) markers. Two recordings (5_1 and
+    18_2) carry one extra '1' before the first clip, so each offset is paired
+    with the nearest preceding onset, which drops the stray marker. The
+    resulting durations were checked against the released DE-feature label runs
+    for all 60 recordings and agree to under one second, the 1-s windowing floor.
+
+    Unlike the other members of this family the boundaries differ per recording,
+    so this is called once per CNT file rather than once per dataset.
+    """
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            message=r".*Could not parse meas date from the header.*",
+            category=RuntimeWarning,
+        )
+        raw = mne.io.read_raw_cnt(
+            path,
+            preload=False,
+            data_format="int32",
+            recompute_n_samples=True,
+            verbose=False,
+        )
+    annotations = raw.annotations
+    onsets = np.sort(annotations.onset[annotations.description == "1"])
+    offsets = np.sort(annotations.onset[annotations.description == "2"])
+    n_trials = CONFIG["SEED_MYA"]["n_trials"]
+    assert len(offsets) == n_trials, (path.stem, len(offsets))
+    session_id = int(path.stem.split("_")[1])
+
+    rows = []
+    for trial_order, (end_sec, label) in enumerate(
+        zip(offsets, MYA_LABEL_SEQUENCE), start=1
+    ):
+        preceding = onsets[onsets < end_sec]
+        assert len(preceding), (path.stem, trial_order)
+        rows.append({
+            # SEED-MYA is the exception in this family: each session shows its
+            # own 15 films (45 in total, confirmed by the clip durations
+            # differing across sessions but not across subjects within one), so
+            # film identity is session-scoped and clip_id equals stimulus_id.
+            "trial": (session_id - 1) * n_trials + trial_order,
+            "trial_order": trial_order,
+            "source_trial": trial_order,
+            "label": label,
+            "source_label": label - 1,
+            "start_sec": float(preceding[-1]),
+            "end_sec": float(end_sec),
+            "stimulus_name": np.nan,
+            "arousal": np.nan,
+            "pa": np.nan,
+            "na": np.nan,
+        })
+    return rows
+
+
+def load_trials(dataset, path=None):
+    if dataset == "SEED":
+        trials = load_seed_trials()
+    elif dataset == "SEED_MYA":
+        trials = load_mya_trials(path)
+    else:
+        trials = load_cross_seed_trials(dataset)
     assert len(trials) == CONFIG[dataset]["n_trials"], (
         dataset, len(trials), CONFIG[dataset]["n_trials"]
     )
@@ -213,6 +296,10 @@ def load_subject_info(dataset):
                     "age": parts[2] if len(parts) >= 3 else np.nan,
                 }
         return info
+
+    if CONFIG[dataset]["workbook"] is None:
+        # SEED-MYA ships no subject table, so gender and age stay missing.
+        return {}
 
     workbook, _, subject_sheet = CONFIG[dataset]["workbook"]
     table = read_table_from_excel(data_path(dataset) / workbook, subject_sheet)
@@ -344,6 +431,9 @@ def preprocess_cnt_file(dataset, path, trials, subject_info, output_path,
             "resampled_sfreq": shared.RESAMPLE_SFREQ,
             "filter": "zero-phase FIR 1-50 Hz; 50 Hz notch",
             "montage": "SEED-VII channel_62_pos.locs; identical channel order",
+            "asr_cutoff": shared.ASR_CUTOFF,
+            "asr_variance_removed": preprocessing["asr_variance_removed"],
+            "ica_method": shared.ICA_METHOD,
             "ica_fit_seconds": shared.ICA_FIT_SECONDS,
             "ica_fit_sampling": "uniform_chunks",
             "ica_fit_chunks": shared.ICA_FIT_CHUNKS,
@@ -405,7 +495,10 @@ def preprocess_cnt_file(dataset, path, trials, subject_info, output_path,
             "n_samples": data.shape[1],
             "epoch_file": str(epoch_file),
             "source_cnt": str(path.relative_to(data_path(dataset))),
-            "trial_source": "time.txt" if dataset == "SEED" else "exp_info workbook",
+            "trial_source": {
+                "SEED": "time.txt",
+                "SEED_MYA": "CNT trigger markers",
+            }.get(dataset, "exp_info workbook"),
         })
 
     metadata = pd.DataFrame(rows)
@@ -427,7 +520,10 @@ def validate_dataset(dataset, paths, trials):
     print(f"Dataset check passed for {dataset}:")
     print(f"  {len(paths)} CNT recordings, {config['n_trials']} clips per session")
     print(f"  clips per valence category: {counts.to_dict()}")
-    print("  the same clips repeat in every session (clip_id != stimulus_id)")
+    if dataset == "SEED_MYA":
+        print("  each session shows its own 15 films (clip_id == stimulus_id)")
+    else:
+        print("  the same clips repeat in every session (clip_id != stimulus_id)")
 
 
 def parse_args():
@@ -462,7 +558,10 @@ def main():
     args = parse_args()
     dataset = args.dataset
     paths = sorted_cnt_files(dataset)
-    trials = load_trials(dataset)
+    # SEED-MYA clip boundaries live in each recording's trigger channel, so its
+    # trial table is rebuilt per file rather than once for the whole dataset.
+    per_recording_trials = dataset == "SEED_MYA"
+    trials = load_trials(dataset, paths[0] if per_recording_trials else None)
     validate_dataset(dataset, paths, trials)
     if args.check:
         return
@@ -479,7 +578,12 @@ def main():
 
     metadata = [
         preprocess_cnt_file(
-            dataset, path, trials, subject_info, output_path, args.pipeline
+            dataset,
+            path,
+            load_trials(dataset, path) if per_recording_trials else trials,
+            subject_info,
+            output_path,
+            args.pipeline,
         )
         for path in selected
     ]
