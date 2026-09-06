@@ -1,6 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=cross-emotion-rsa
-#SBATCH --account=def-cevacu
+#SBATCH --account=rrg-cevacu
+#SBATCH --gpus-per-node=1
 #SBATCH --partition=compute
 #SBATCH --nodes=1
 #SBATCH --cpus-per-task=4

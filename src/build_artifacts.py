@@ -15,7 +15,8 @@ SCR = Path("/tmp/claude-3147505/-project-rrg-cevacu-shyamal-isfc-eeg"
 WEB = SCR / "web2"
 F = json.loads((SCR / "story_facts.json").read_text())
 N = json.loads((SCR / "new_facts.json").read_text())
-DS = ["SEED_VII", "SEED_V", "SEED_IV", "SEED", "SEED-france", "SEED-germany"]
+DS = ["SEED_VII", "SEED_V", "SEED_IV", "SEED", "SEED-france", "SEED-germany",
+      "SEED_MYA"]
 NICE = {d: d.replace("_", "-") for d in DS}
 BANDS = ["delta", "theta", "alpha", "beta", "gamma"]
 

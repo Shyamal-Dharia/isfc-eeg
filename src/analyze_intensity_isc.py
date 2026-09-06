@@ -35,21 +35,29 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from psd_config import BANDS
 
-PREPROCESSED = Path(
-    os.environ.get("PREPROCESSED_ROOT",
-                   "/scratch/shyamal/eeg/isfc-eeg/derivatives/preprocessed")
-) / "SEED_VII_v3_iclabel"
-SCALARS = (ROOT / "derivatives/connectivity/ICLABEL_COMPARISON/SEED_VII"
-           / "v3_iclabel/subject_stimulus_isfc_scalar.csv")
 PATTERN = re.compile(r"sub-(\d+)_ses-(\d+)_stimulus-(\d+)_")
 
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--output-path", type=Path,
-                   default=ROOT / "derivatives/connectivity/SEED_VII/intensity_isc")
+    p.add_argument("--version", default="v4",
+                   help="preprocessing version, e.g. v4 or v3_iclabel")
+    p.add_argument("--output-path", type=Path, default=None)
     p.add_argument("--include-neutral", action="store_true")
-    return p.parse_args()
+    a = p.parse_args()
+    if a.output_path is None:
+        a.output_path = (ROOT / "derivatives/connectivity/SEED_VII"
+                         / f"intensity_isc_{a.version}")
+    return a
+
+
+args = parse_args()
+PREPROCESSED = Path(
+    os.environ.get("PREPROCESSED_ROOT",
+                   "/scratch/shyamal/eeg/isfc-eeg/derivatives/preprocessed")
+) / f"SEED_VII_{args.version}"
+SCALARS = (ROOT / "derivatives/connectivity/ICLABEL_COMPARISON/SEED_VII"
+           / args.version / "subject_stimulus_isfc_scalar.csv")
 
 
 def subject_clip_intensity():
@@ -95,7 +103,6 @@ def fit(table, formula, reduced):
 
 
 def main():
-    args = parse_args()
     args.output_path.mkdir(parents=True, exist_ok=True)
 
     intensity = subject_clip_intensity()
@@ -158,7 +165,7 @@ def main():
     out.to_csv(args.output_path / f"{name}.csv", index=False)
     data.to_csv(args.output_path / f"{name}_observations.csv", index=False)
     print(f"\nSEED-VII: does rated intensity predict connectivity, "
-          f"controlling for emotion?  (neutral "
+          f"controlling for emotion?  ({args.version}, neutral "
           f"{'included' if args.include_neutral else 'excluded'})")
     print(out[["band", "metric", "n_observations", "intensity_beta",
                "likelihood_ratio_p", "holm_p"]].to_string(index=False))

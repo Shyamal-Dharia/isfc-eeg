@@ -29,7 +29,8 @@ mne.set_log_level("ERROR")
 C = ROOT / "derivatives/connectivity/ICLABEL_COMPARISON"
 OUT = C / "figures"
 MONTAGE = ROOT / "data/SEED_VII/src/channel_62_pos.locs"
-DS = ["SEED_VII", "SEED_V", "SEED_IV", "SEED", "SEED-france", "SEED-germany"]
+DS = ["SEED_VII", "SEED_V", "SEED_IV", "SEED", "SEED-france", "SEED-germany",
+      "SEED_MYA"]
 NICE = {d: d.replace("_", "-") for d in DS}
 INK, MUTED = "#1a1a1a", "#6b6b6b"
 WARM, COOL = "#c0392b", "#1d5f9c"

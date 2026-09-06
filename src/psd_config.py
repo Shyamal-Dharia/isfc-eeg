@@ -66,6 +66,19 @@ def load_channel_order(project_path, dataset=DATASET):
         "SEED-france": "French_information .xlsx",
         "SEED-germany": "German_information.xlsx",
     }
+    if dataset not in workbook_names:
+        # SEED-MYA ships no information workbook. Its montage file lists the
+        # same harmonized 62-channel order the epochs are written in, but in
+        # mixed case, so it is upper-cased to match the other datasets.
+        locs_path = os.path.join(data_path, "channel_62_pos.locs")
+        return (
+            pd.read_csv(locs_path, sep=r"\s+", header=None)
+            .iloc[:, 3]
+            .astype(str)
+            .str.strip()
+            .str.upper()
+            .to_numpy()
+        )
     channel_sheet = pd.read_excel(
         os.path.join(data_path, workbook_names[dataset]),
         sheet_name="Channel_name_and_order",

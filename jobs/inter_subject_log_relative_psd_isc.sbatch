@@ -1,12 +1,13 @@
 #!/bin/bash
 #SBATCH --job-name=seed-is-psd-isc
-#SBATCH --account=def-cevacu_cpu
+#SBATCH --account=rrg-cevacu
+#SBATCH --gpus-per-node=1
 #SBATCH --array=1-45
 #SBATCH --cpus-per-task=1
 #SBATCH --mem=4G
 #SBATCH --time=08:00:00
-#SBATCH --output=logs/seed-is-psd-isc_%A_%a.out
-#SBATCH --error=logs/seed-is-psd-isc_%A_%a.err
+#SBATCH --output=/scratch/shyamal/eeg/isfc-eeg/logs/seed-is-psd-isc_%A_%a.out
+#SBATCH --error=/scratch/shyamal/eeg/isfc-eeg/logs/seed-is-psd-isc_%A_%a.err
 
 set -euo pipefail
 

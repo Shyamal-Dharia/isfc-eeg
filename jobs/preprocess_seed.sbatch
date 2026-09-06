@@ -1,12 +1,13 @@
 #!/bin/bash
 #SBATCH --job-name=seed-preproc
-#SBATCH --account=def-cevacu_cpu
+#SBATCH --account=rrg-cevacu
+#SBATCH --gpus-per-node=1
 #SBATCH --array=1-45
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=24G
 #SBATCH --time=00:10:00
-#SBATCH --output=logs/seed-preproc_%A_%a.out
-#SBATCH --error=logs/seed-preproc_%A_%a.err
+#SBATCH --output=/scratch/shyamal/eeg/isfc-eeg/logs/seed-preproc_%A_%a.out
+#SBATCH --error=/scratch/shyamal/eeg/isfc-eeg/logs/seed-preproc_%A_%a.err
 
 set -euo pipefail
 

@@ -169,7 +169,7 @@ def extract(preprocessed_path, stimuli, subjects, output_path, emotions):
     meta = output_path / "stimulus_metadata.csv"
     if cache.exists():
         with np.load(cache, allow_pickle=True) as z:
-            if "isc_channel" in z.files:
+            if "isc_channel" in z.files and "fc_channel" in z.files:
                 return z["isfc_scalar"], z["fc_scalar"], pd.read_csv(meta)
     isfc, stimulus_metadata, exclusions, fc = load_subject_stimulus_matrices(
         preprocessed_path, stimuli, subjects, include_within_subject=True
@@ -188,6 +188,14 @@ def extract(preprocessed_path, stimuli, subjects, output_path, emotions):
     # channel-wise testing, which for ISC replaces any hub-style summary because
     # the measure is already defined per channel.
     isc_channel = np.einsum("...ii->...i", isfc_z).astype(np.float32)
+    # Per-channel FC node strength for every participant-clip. This is the step
+    # node_strength_templates() computes and then averages away; keeping it lets
+    # channel-wise FC be tested on the same subject x stimulus design as ISC,
+    # instead of on emotion-averaged matrices which understate the uncertainty.
+    _n = fc_z.shape[-1]
+    _off = ~np.eye(_n, dtype=bool)
+    fc_channel = np.nanmean(
+        np.where(_off, np.abs(fc_z), np.nan), axis=-1).astype(np.float32)
     subject_fc = subject_emotion_matrices(fc_z, stimuli, emotions)
     subject_isfc = subject_emotion_matrices(isfc_z, stimuli, emotions)
     hub1, dens1 = hubness_arrays(fc_moved, HUB_THRESHOLD_SDS[0])
@@ -202,6 +210,7 @@ def extract(preprocessed_path, stimuli, subjects, output_path, emotions):
         isfc_node_strength_z=isfc_strength,
         fc_node_strength_z=fc_strength,
         isc_channel=isc_channel,
+        fc_channel=fc_channel,
         subject_emotion_fc_z=subject_fc,
         subject_emotion_isfc_z=subject_isfc,
         fc_hubness_1sd=hub1, fc_density_1sd=dens1,

@@ -16,3 +16,16 @@ test.ipynb
 
 # Local Python environment
 .venv/
+
+# stray run logs
+perm_v.log
+assets/.DS_Store
+
+# Not part of the public repository: unpublished manuscript, superseded
+# pipeline, generated figures, and the local write-ups that feed the paper.
+paper/
+backup/
+figures/
+CLAUDE.md
+METHODS.md
+RESULTS.md

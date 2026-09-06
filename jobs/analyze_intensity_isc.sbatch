@@ -1,6 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=intensity-isc
-#SBATCH --account=def-cevacu
+#SBATCH --account=rrg-cevacu
+#SBATCH --gpus-per-node=1
 #SBATCH --partition=compute
 #SBATCH --nodes=1
 #SBATCH --cpus-per-task=16
@@ -19,5 +20,5 @@ export MPLCONFIGDIR="${MPLCONFIGDIR:-${XDG_CACHE_HOME}/matplotlib}"
 export MNE_DONTWRITE_HOME=true
 mkdir -p "${MPLCONFIGDIR}" /scratch/shyamal/eeg/isfc-eeg/logs
 OUT=/scratch/shyamal/eeg/isfc-eeg/derivatives/connectivity/SEED_VII/intensity_isc
-python -u src/analyze_intensity_isc.py --output-path "$OUT"
-python -u src/analyze_intensity_isc.py --output-path "$OUT" --include-neutral
+python -u src/analyze_intensity_isc.py --version "${VERSION:-v4}" --output-path "$OUT"
+python -u src/analyze_intensity_isc.py --version "${VERSION:-v4}" --output-path "$OUT" --include-neutral
