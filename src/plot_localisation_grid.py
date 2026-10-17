@@ -40,8 +40,8 @@ FIGURES = {
     "isc": (DISCRETE, [("beta", "isc", "fear-neutral", "fear $-$ neutral"),
                        ("beta", "isc", "happy-neutral", "happy / positive $-$ neutral")],
             True),
-    "fc": (ALL, [("beta", "fc", "happy-neutral", "beta $|$FC$|$"),
-                 ("alpha", "fc", "happy-neutral", "alpha $|$FC$|$")],
+    "fc": (ALL, [("beta", "fc", "happy-neutral", "beta FC"),
+                 ("alpha", "fc", "happy-neutral", "alpha FC")],
            False),
     # both contrasts every dataset supports, so no panel is chosen for being
     # significant

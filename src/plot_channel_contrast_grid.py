@@ -37,7 +37,7 @@ NEIGHBOUR_CM = 4.5
 DATASETS = ["SEED_VII", "SEED_V", "SEED_IV", "SEED",
             "SEED-france", "SEED-germany", "SEED_MYA"]
 LABEL = {d: d.replace("_", "-") for d in DATASETS}
-MEASURE_TITLE = {"isc": "same-channel ISC", "fc": "within-subject |FC|"}
+MEASURE_TITLE = {"isc": "same-channel ISC", "fc": "within-subject FC"}
 
 
 def parse_args():

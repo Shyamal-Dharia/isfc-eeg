@@ -46,7 +46,7 @@ VC = {"subject": "0 + C(subject_id)",
       "subject_session": "0 + C(subject_session)",
       "stimulus": "0 + C(stimulus_id)"}
 # isfc_scalar is stored as (subject, stimulus, band x metric), metric fastest
-METRICS = ["same_channel_mean_z", "cross_channel_mean_abs_z"]
+METRICS = ["same_channel_mean_z", "cross_channel_mean_z"]
 
 
 def design(base):

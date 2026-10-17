@@ -4,7 +4,8 @@
 significance on a continuous ramp and hides the two things the result is about:
 how large the effect is and which way it points. This encodes the pooled
 emotional-minus-neutral contrast on a diverging scale with a neutral midpoint,
-outlines the cells that survive correction, and labels only those.
+labels every cell with its contrast, and outlines the ones that survive
+correction.
 """
 
 import argparse
@@ -30,8 +31,8 @@ LABEL = {"SEED_VII": "SEED-VII", "SEED_V": "SEED-V", "SEED_IV": "SEED-IV",
 BANDS = ["delta", "theta", "alpha", "beta", "gamma"]
 BANDS_IDX = ["effect", "holm"]
 PANELS = [("ISC", "same-channel ISC"),
-          ("ISFC", "cross-channel |ISFC|"),
-          ("FC", "within-subject |FC|")]
+          ("ISFC", "cross-channel ISFC"),
+          ("FC", "within-subject FC")]
 
 INK, MUTED = "#1a1a1a", "#6b6b6b"
 # Diverging: cool for emotion < neutral, warm for emotion > neutral, neutral
@@ -64,7 +65,7 @@ def collect(version):
         for band in BANDS:
             for measure, means, omnibus, metric in (
                 ("ISC", inter, inter_omnibus, "same_channel_mean_z"),
-                ("ISFC", inter, inter_omnibus, "cross_channel_mean_abs_z"),
+                ("ISFC", inter, inter_omnibus, "cross_channel_mean_z"),
                 ("FC", within, within_omnibus, None),
             ):
                 m = means[means.band == band]
@@ -116,6 +117,19 @@ def pooled_frame(version):
     return out
 
 
+def label(axis, x, y, value, limit, corrected):
+    """Print the contrast in a cell; the corrected ones carry the weight."""
+    shade = abs(value) / limit
+    # A contrast that rounds to zero has no direction, so it carries no sign.
+    printed = (".000" if round(value, 3) == 0
+               else f"{value:+.03f}".replace("0.", "."))
+    axis.text(x, y, printed,
+              ha="center", va="center", zorder=4,
+              fontsize=10 if corrected else 8,
+              fontweight="bold" if corrected else "normal",
+              color="white" if shade > .55 else (INK if corrected else MUTED))
+
+
 def draw_row(axes, frame, limit, show_titles, row_label=None, pooled=None,
              titles=True):
     for axis, (measure, title) in zip(axes, PANELS):
@@ -132,15 +146,12 @@ def draw_row(axes, frame, limit, show_titles, row_label=None, pooled=None,
                 axis.add_patch(Rectangle(
                     (column - .5, row - .5), 1, 1, fill=False,
                     edgecolor="white", linewidth=2, zorder=2))
-                if holm.iat[row, column] < .05:
+                corrected_cell = holm.iat[row, column] < .05
+                if corrected_cell:
                     axis.add_patch(Rectangle(
                         (column - .42, row - .42), .84, .84, fill=False,
                         edgecolor=INK, linewidth=1.6, zorder=3))
-                    shade = abs(value) / limit
-                    axis.text(column, row, f"{value:+.03f}".replace("0.", "."),
-                              ha="center", va="center", fontsize=10,
-                              fontweight="bold", zorder=4,
-                              color="white" if shade > .55 else INK)
+                label(axis, column, row, value, limit, corrected_cell)
         if pooled is not None:
             strip = pooled[pooled.measure == measure].set_index("band")[BANDS_IDX]
             for column, band in enumerate(BANDS):
@@ -150,15 +161,12 @@ def draw_row(axes, frame, limit, show_titles, row_label=None, pooled=None,
                     (column - .5, row - .40), 1, .80,
                     facecolor=DIVERGING((value + limit) / (2 * limit)),
                     edgecolor="white", linewidth=2, zorder=2))
-                if float(strip.loc[band, "holm"]) < .05:
+                corrected_cell = float(strip.loc[band, "holm"]) < .05
+                if corrected_cell:
                     axis.add_patch(Rectangle(
                         (column - .42, row - .33), .84, .66, fill=False,
                         edgecolor=INK, linewidth=1.6, zorder=3))
-                    shade = abs(value) / limit
-                    axis.text(column, row, f"{value:+.03f}".replace("0.", "."),
-                              ha="center", va="center", fontsize=10,
-                              fontweight="bold", zorder=4,
-                              color="white" if shade > .55 else INK)
+                label(axis, column, row, value, limit, corrected_cell)
             axis.set_ylim(len(DATASETS) + 1.15, -.6)
 
         corrected = int((panel.holm < .05).sum())

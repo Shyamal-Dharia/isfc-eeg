@@ -44,11 +44,11 @@ MEASURES = {
     "isc": ("emotion_channel_z", "isfc_scalar_omnibus.csv", "same_channel_mean_z",
             "same-channel ISC", "beta ISC (Fisher z)"),
     "isfc": ("isfc_node_strength_z", "isfc_scalar_omnibus.csv",
-             "cross_channel_mean_abs_z", "cross-channel |ISFC| node strength",
-             "beta |ISFC| strength"),
+             "cross_channel_mean_z", "cross-channel ISFC node strength",
+             "beta ISFC strength"),
     "fc": ("fc_node_strength_z", "fc_scalar_omnibus.csv",
-           "within_subject_mean_abs_z", "within-subject |FC| node strength",
-           "beta |FC| strength"),
+           "within_subject_mean_z", "within-subject FC node strength",
+           "beta FC strength"),
 }
 
 

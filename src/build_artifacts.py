@@ -446,7 +446,7 @@ def technical():
       connectivity</h1>
     <p class="lede">Three connectivity measures fitted over the same six datasets
       with the same models. Same-channel ISC yields the most effects and is
-      untouched by changing the artifact pipeline; cross-channel |ISFC| yields
+      untouched by changing the artifact pipeline; cross-channel ISFC yields
       almost none.</p>
     <div class="keypoint">
       <p><strong>Two structural results:</strong> the bands separate by measure
@@ -465,11 +465,11 @@ def technical():
       <article class="card"><h3>same-channel ISC</h3>
         <p class="big">{count('isc')}</p><p class="sub">of 30</p>
         <p>Unchanged when the artifact pipeline is replaced entirely.</p></article>
-      <article class="card"><h3>within-subject |FC|</h3>
+      <article class="card"><h3>within-subject FC</h3>
         <p class="big">{count('fc')}</p><p class="sub">of 30</p>
         <p>Corrected within its own five-outcome family, so a lighter bar than the
           other two.</p></article>
-      <article class="card"><h3>cross-channel |ISFC|</h3>
+      <article class="card"><h3>cross-channel ISFC</h3>
         <p class="big">{count('isfc')}</p><p class="sub">of 30</p>
         <p>Different band in each dataset; nothing replicates.</p></article>
     </div>
@@ -488,11 +488,11 @@ def technical():
     {{isc_table}}
   </section>
   <section>
-    <h2>Within-subject |FC|</h2>
+    <h2>Within-subject FC</h2>
     {{fc_table}}
   </section>
   <section>
-    <h2>Cross-channel |ISFC|</h2>
+    <h2>Cross-channel ISFC</h2>
     {{isfc_table}}
   </section>
 
@@ -539,7 +539,7 @@ def technical():
     <h2>Reading this carefully</h2>
     <div class="notes">
       <ul>
-        <li><b>Correction families differ.</b> ISC and |ISFC| share a ten-outcome
+        <li><b>Correction families differ.</b> ISC and ISFC share a ten-outcome
           Holm family; FC is corrected within its own five-outcome family, so its
           count is mildly flattered.</li>
         <li><b>ISC is intrinsically more artifact-resistant than FC.</b> Artifacts
@@ -565,8 +565,8 @@ def technical():
    .replace("{flip}", uri("isc_vs_fc_summary")) \
    .replace("{ch}", uri("channel_isc_SEED_VII_beta_v3_iclabel")) \
    .replace("{isc_table}", band_table("isc", "same_channel_mean_z")) \
-   .replace("{fc_table}", band_table("fc", "within_subject_mean_abs_z")) \
-   .replace("{isfc_table}", band_table("isfc", "cross_channel_mean_abs_z"))
+   .replace("{fc_table}", band_table("fc", "within_subject_mean_z")) \
+   .replace("{isfc_table}", band_table("isfc", "cross_channel_mean_z"))
 
 
 METHODS_CSS = """

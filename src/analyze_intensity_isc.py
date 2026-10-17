@@ -126,7 +126,7 @@ def main():
 
     rows = []
     for band in BANDS:
-        for metric in ("same_channel_mean_z", "cross_channel_mean_abs_z"):
+        for metric in ("same_channel_mean_z", "cross_channel_mean_z"):
             sub = data[(data.band == band) & (data.metric == metric)].copy()
             sub = sub[np.isfinite(sub["value"])]
             if sub.empty:

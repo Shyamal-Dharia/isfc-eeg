@@ -13,6 +13,9 @@
 # preprocessing variants through the same code, so the only difference between
 # the two result sets is the preprocessing.
 #   sbatch jobs/compare_iclabel_isc.sbatch SEED_IV
+#   sbatch jobs/compare_iclabel_isc.sbatch SEED_IV v4
+# The version list is positional because environment variables do not survive
+# sbatch: `VERSIONS=v4 sbatch ...` silently runs the default list instead.
 
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR}"
@@ -30,7 +33,7 @@ PRE=/scratch/shyamal/eeg/isfc-eeg/derivatives/preprocessed
 OUT=/scratch/shyamal/eeg/isfc-eeg/derivatives/connectivity/ICLABEL_COMPARISON
 DS="${1:?Usage: sbatch $0 <dataset>}"
 
-for VER in ${VERSIONS:-v2 v3_iclabel}; do
+for VER in ${2:-${VERSIONS:-v2 v3_iclabel}}; do
     SRC="${PRE}/${DS}_${VER}"
     if [ ! -f "${SRC}/metadata.csv" ]; then
         echo "SKIP ${DS} ${VER}: no metadata at ${SRC}"; continue

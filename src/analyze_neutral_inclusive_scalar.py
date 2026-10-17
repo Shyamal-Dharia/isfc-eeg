@@ -1,4 +1,4 @@
-"""Neutral-inclusive whole-scalp ISC/|ISFC| models, one code path for every dataset.
+"""Neutral-inclusive whole-scalp ISC/ISFC models, one code path for every dataset.
 
 The locked analyses each live in a dataset-specific script. Comparing two
 preprocessing variants through those scripts would confound the preprocessing
@@ -40,10 +40,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from psd_config import BANDS, load_channel_order
 from seed_vii.analyze_all_video_mixed_effects import fit_family, long_outcome_table
 from seed_vii.analyze_common_hubness import hubness_scores
-from seed_vii.analyze_fc_isfc_joint import cross_channel_absolute_values
 from seed_vii.analyze_top3_emotion_differences import (
     load_subject_stimulus_matrices,
-    scalar_values,
 )
 
 REDUCED_FORMULA = "value ~ C(session_id) + duration_z"
@@ -97,8 +95,35 @@ def scalar_metadata():
     return [
         {"band": band, "metric": metric}
         for band in BANDS
-        for metric in ("same_channel_mean_z", "cross_channel_mean_abs_z")
+        for metric in ("same_channel_mean_z", "cross_channel_mean_z")
     ]
+
+
+def cross_channel_mean(matrices_z):
+    """Signed mean of the off-diagonal Fisher-z entries.
+
+    Not the mean absolute value. |z| is a folded normal, so its expectation
+    rises with the sampling noise of the edge estimates even when the true
+    coupling is unchanged: clips with fewer surviving windows score higher for
+    that reason alone. Since the off-diagonal entries are overwhelmingly
+    positive here, rectifying buys no protection against cancellation and only
+    adds that bias.
+    """
+    off = ~np.eye(matrices_z.shape[-1], dtype=bool)
+    return matrices_z[..., off].mean(axis=-1)
+
+
+def scalar_values(matrices_z):
+    """One ISC and one cross-channel scalar per band, metric fastest."""
+    diagonal = np.eye(matrices_z.shape[-1], dtype=bool)
+    values, metadata = [], []
+    for band_index, band in enumerate(BANDS):
+        band_values = matrices_z[:, :, band_index]
+        values.append(band_values[..., diagonal].mean(axis=-1))
+        metadata.append({"band": band, "metric": "same_channel_mean_z"})
+        values.append(cross_channel_mean(band_values))
+        metadata.append({"band": band, "metric": "cross_channel_mean_z"})
+    return np.stack(values, axis=-1), metadata
 
 
 def _average_by_emotion(values, stimuli, emotions):
@@ -156,10 +181,15 @@ def subject_emotion_matrices(matrices_z, stimuli, emotions):
 
 
 def node_strength_templates(matrices_z, stimuli, emotions):
-    """Per-channel node strength: mean |z| over that channel's connections."""
+    """Per-channel node strength: signed mean z over that channel's connections.
+
+    Signed for the same reason the scalar summaries are (see cross_channel_mean):
+    |z| is a folded normal, so rectifying makes the statistic climb with the
+    sampling noise of the edge estimates rather than with coupling.
+    """
     n = matrices_z.shape[-1]
     off = ~np.eye(n, dtype=bool)
-    strength = np.where(off, np.abs(matrices_z), np.nan)
+    strength = np.where(off, matrices_z, np.nan)
     strength = np.nanmean(strength, axis=-1)         # (subj, stim, band, chan)
     return _average_by_emotion(strength, stimuli, emotions)
 
@@ -169,7 +199,8 @@ def extract(preprocessed_path, stimuli, subjects, output_path, emotions):
     meta = output_path / "stimulus_metadata.csv"
     if cache.exists():
         with np.load(cache, allow_pickle=True) as z:
-            if "isc_channel" in z.files and "fc_channel" in z.files:
+            if ("isc_channel" in z.files and "fc_channel" in z.files
+                    and "isfc_channel" in z.files):
                 return z["isfc_scalar"], z["fc_scalar"], pd.read_csv(meta)
     isfc, stimulus_metadata, exclusions, fc = load_subject_stimulus_matrices(
         preprocessed_path, stimuli, subjects, include_within_subject=True
@@ -179,7 +210,8 @@ def extract(preprocessed_path, stimuli, subjects, output_path, emotions):
     # Within-subject FC: only the off-diagonal is meaningful, since a channel's
     # correlation with itself is one by construction.
     fc_z = np.arctanh(np.clip(np.moveaxis(fc, 1, 0), -0.999999, 0.999999))
-    fc_scalar, _ = cross_channel_absolute_values(fc_z, "within_subject_mean_abs_z")
+    fc_scalar = np.stack(
+        [cross_channel_mean(fc_z[:, :, i]) for i in range(len(BANDS))], axis=-1)
     templates = emotion_channel_templates(isfc_z, stimuli, emotions)
     isfc_strength = node_strength_templates(isfc_z, stimuli, emotions)
     fc_strength = node_strength_templates(fc_z, stimuli, emotions)
@@ -195,7 +227,12 @@ def extract(preprocessed_path, stimuli, subjects, output_path, emotions):
     _n = fc_z.shape[-1]
     _off = ~np.eye(_n, dtype=bool)
     fc_channel = np.nanmean(
-        np.where(_off, np.abs(fc_z), np.nan), axis=-1).astype(np.float32)
+        np.where(_off, fc_z, np.nan), axis=-1).astype(np.float32)
+    # The same quantity for ISFC, so cross-channel between-viewer coupling can
+    # be tested per channel too. Without it the ISFC scalp maps can only show
+    # level, not which electrodes carry a difference.
+    isfc_channel = np.nanmean(
+        np.where(_off, isfc_z, np.nan), axis=-1).astype(np.float32)
     subject_fc = subject_emotion_matrices(fc_z, stimuli, emotions)
     subject_isfc = subject_emotion_matrices(isfc_z, stimuli, emotions)
     hub1, dens1 = hubness_arrays(fc_moved, HUB_THRESHOLD_SDS[0])
@@ -211,6 +248,7 @@ def extract(preprocessed_path, stimuli, subjects, output_path, emotions):
         fc_node_strength_z=fc_strength,
         isc_channel=isc_channel,
         fc_channel=fc_channel,
+        isfc_channel=isfc_channel,
         subject_emotion_fc_z=subject_fc,
         subject_emotion_isfc_z=subject_isfc,
         fc_hubness_1sd=hub1, fc_density_1sd=dens1,
@@ -250,7 +288,7 @@ def main():
         f"{args.dataset} neutral-inclusive", emotions,
     )
     fc_metadata = [
-        {"band": band, "metric": "within_subject_mean_abs_z"} for band in BANDS
+        {"band": band, "metric": "within_subject_mean_z"} for band in BANDS
     ]
     fc_omnibus, fc_means, fc_posthoc = fit_family(
         base, fc_scalar, fc_metadata, formula, REDUCED_FORMULA,

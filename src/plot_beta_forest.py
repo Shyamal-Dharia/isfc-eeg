@@ -53,7 +53,7 @@ def main():
     frame = pd.read_csv(ROOT / "derivatives/connectivity/ICLABEL_COMPARISON"
                         / f"scalar_contrasts_{args.version}.csv")
     panels = [("ISC", "same-channel ISC", WARM),
-              ("FC", "within-subject |FC|", COOL)]
+              ("FC", "within-subject FC", COOL)]
 
     figure, axes = plt.subplots(1, 2, figsize=(10.4, 4.4), sharex=True,
                                gridspec_kw=dict(wspace=.07, left=.115,

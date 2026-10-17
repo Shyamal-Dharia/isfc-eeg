@@ -2,15 +2,15 @@
 
 The companion ISC analysis asked whether rated intensity predicts how closely a
 participant followed the group, and found that it does not. This asks the same
-of $|$FC$|$. The predictor is the participant's rating for a clip minus that
+of FC. The predictor is the participant's rating for a clip minus that
 clip's mean rating, so the film is held constant, and minus that participant's
 own mean rating, so a person who rates everything highly does not count as a
 strong feeler on every clip. What remains is one viewer finding one film more
 intense than both that film and that viewer usually are.
 
-If felt intensity predicts $|$FC$|$ but not ISC, the stimulus-driven component
+If felt intensity predicts FC but not ISC, the stimulus-driven component
 lives in the between-viewer measure and the felt component in the within-viewer
-one. Note the direction: artifact would raise $|$FC$|$ in participants who move
+one. Note the direction: artifact would raise FC in participants who move
 more, and the hypothesis predicts it falls.
 """
 
@@ -79,7 +79,7 @@ def subject_clip_intensity():
 
 
 def outcomes():
-    """Per-participant-clip |FC| and ISC scalars, in long form."""
+    """Per-participant-clip FC and ISC scalars, in long form."""
     stimuli = pd.read_csv(COMPARISON / "all_stimuli.csv")
     meta = pd.read_csv(COMPARISON / "stimulus_metadata.csv")
     stimulus = stimuli.merge(meta[["stimulus_id", "n_4s_windows"]],

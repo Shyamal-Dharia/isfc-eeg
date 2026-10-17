@@ -29,7 +29,7 @@ def load(dataset, kind, band):
     f = C / dataset / VERSION / (
         "isfc_scalar_adjusted_means.csv" if kind == "isc"
         else "fc_scalar_adjusted_means.csv")
-    metric = "same_channel_mean_z" if kind == "isc" else "within_subject_mean_abs_z"
+    metric = "same_channel_mean_z" if kind == "isc" else "within_subject_mean_z"
     if not f.exists():
         return None
     d = pd.read_csv(f)
@@ -40,7 +40,7 @@ def load(dataset, kind, band):
 def omnibus(dataset, kind, band):
     f = C / dataset / VERSION / (
         "isfc_scalar_omnibus.csv" if kind == "isc" else "fc_scalar_omnibus.csv")
-    metric = "same_channel_mean_z" if kind == "isc" else "within_subject_mean_abs_z"
+    metric = "same_channel_mean_z" if kind == "isc" else "within_subject_mean_z"
     d = pd.read_csv(f)
     d = d[(d.band == band) & (d.metric == metric)]
     return float(d.holm_p.iloc[0]) if len(d) else np.nan

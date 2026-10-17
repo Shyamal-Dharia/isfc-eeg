@@ -1,4 +1,4 @@
-"""ISC / |ISFC| / FC summary across datasets, bands and preprocessing variants."""
+"""ISC / ISFC / FC summary across datasets, bands and preprocessing variants."""
 
 import os
 from pathlib import Path
@@ -23,8 +23,8 @@ LABEL = {"SEED_VII": "SEED-VII", "SEED_V": "SEED-V", "SEED_IV": "SEED-IV",
 BANDS = ["delta", "theta", "alpha", "beta", "gamma"]
 MEASURES = [
     ("same-channel ISC", "isfc_scalar_omnibus.csv", "same_channel_mean_z"),
-    ("cross-channel |ISFC|", "isfc_scalar_omnibus.csv", "cross_channel_mean_abs_z"),
-    ("within-subject |FC|", "fc_scalar_omnibus.csv", "within_subject_mean_abs_z"),
+    ("cross-channel ISFC", "isfc_scalar_omnibus.csv", "cross_channel_mean_z"),
+    ("within-subject FC", "fc_scalar_omnibus.csv", "within_subject_mean_z"),
 ]
 ALL_VERSIONS = [("v2", "v2  (FastICA + thresholds)"),
                 ("v3_iclabel", "v3  (Infomax + ICLabel)"),
@@ -107,7 +107,7 @@ def main():
     fig.suptitle("Emotion effects across three connectivity measures",
                  fontsize=14, color=INK, y=0.995)
     fig.text(0.5, 0.012,
-             "Holm-corrected omnibus p per band. ISC and |ISFC| share a 10-outcome "
+             "Holm-corrected omnibus p per band. ISC and ISFC share a 10-outcome "
              "family; FC is corrected within its own 5-outcome family. "
              "Bold = survives correction.",
              ha="center", fontsize=8, color=MUTED)

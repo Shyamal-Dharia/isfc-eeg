@@ -43,10 +43,10 @@ MEASURES = {
     "isc": ("emotion_channel_z", "isfc_scalar_omnibus.csv",
             "same_channel_mean_z", "same-channel ISC", RAMP),
     "isfc": ("isfc_node_strength_z", "isfc_scalar_omnibus.csv",
-             "cross_channel_mean_abs_z", "cross-channel $|$ISFC$|$ node strength",
+             "cross_channel_mean_z", "cross-channel ISFC node strength",
              RAMP),
     "fc": ("fc_node_strength_z", "fc_scalar_omnibus.csv",
-           None, "within-subject $|$FC$|$ node strength", RAMP),
+           None, "within-subject FC node strength", RAMP),
 }
 BANDS = ["delta", "theta", "alpha", "beta", "gamma"]
 # a fixed column order, so a category occupies the same column in every row;
@@ -85,6 +85,11 @@ def parse_args():
     p.add_argument("--band", default="beta")
     p.add_argument("--measure", choices=sorted(MEASURES), default="isc")
     p.add_argument("--cmap", default=None, help="override the colour ramp")
+    p.add_argument("--significant-only", action="store_true",
+                   help="keep only datasets whose whole-scalp omnibus survives "
+                        "Holm correction, in the usual order. The omnibus is "
+                        "the confirmatory test, so the electrode rings localise "
+                        "an effect inside a dataset that already passed it")
     p.add_argument("--correction", choices=("fdr", "holm"), default="fdr",
                    help="control across the 62 channels. FDR is primary, as in "
                         "Methods: neighbouring electrodes are near-duplicate "
@@ -127,7 +132,7 @@ def main():
         contrasts = {}
         path = (C / dataset / args.version / "channel_contrasts"
                 / f"channel_contrasts_{args.band}.csv")
-        if args.measure in ("isc", "fc") and path.exists():
+        if args.measure in ("isc", "isfc", "fc") and path.exists():
             frame = pd.read_csv(path)
             frame = frame[frame.measure == args.measure]
             for emotion in emotions:
@@ -147,14 +152,23 @@ def main():
         loaded.append((dataset, emotions, slots, values,
                        float(omnibus.holm_p.iloc[0]), contrasts))
 
+    if args.significant_only:
+        loaded = [entry for entry in loaded if entry[4] < .05]
+        if not loaded:
+            raise SystemExit(f"no dataset survives the omnibus for "
+                             f"{args.measure} in {args.band}")
+    # every measure keeps the full column set even when no retained dataset uses
+    # the later ones, so the three figures come out the same width and one head
+    # is the same size as the next once they are placed side by side
     columns = len(COLUMNS)
     # panels sized so the heads carry most of the canvas: the whitespace, not
     # the figure size, is what shrinks them once this is set to \textwidth
+    width, height = 2.15 * columns + 1.5, 2.05 * len(loaded)
     figure, axes = plt.subplots(
-        len(DATASETS), columns,
-        figsize=(2.15 * columns + 1.5, 2.05 * len(DATASETS)), squeeze=False,
-        gridspec_kw=dict(wspace=.02, hspace=.17, left=.095, right=.925,
-                         top=.972, bottom=.008))
+        len(loaded), columns, figsize=(width, height), squeeze=False,
+        gridspec_kw=dict(wspace=.02, hspace=.17,
+                         left=1.57 / width, right=1 - 1.24 / width,
+                         top=1 - .40 / height, bottom=.12 / height))
 
     adj = adjacency(np.array([montage.get_positions()["ch_pos"][n]
                               for n in names]))
@@ -186,17 +200,19 @@ def main():
         box = axes[row][0].get_position()
         shown = (f"Holm $p$ = {holm:.3f}" if holm >= .001
                  else "Holm $p$ < 0.001")
-        figure.text(.010, box.y0 + box.height / 2,
+        figure.text(.17 / width, box.y0 + box.height / 2,
                     f"{LABEL[dataset]}\n{shown}", fontsize=12,
                     color=INK, ha="left", va="center", fontweight="bold")
-        bar = figure.add_axes([.945, box.y0 + .012, .020, box.height - .024])
+        bar = figure.add_axes([1 - .91 / width, box.y0 + .012,
+                               .33 / width, box.height - .024])
         figure.colorbar(plt.cm.ScalarMappable(
             cmap=ramp, norm=plt.Normalize(*limit)), cax=bar)
         bar.tick_params(labelsize=11, colors=INK, length=3, pad=2)
 
     stem = (ROOT / f"figures/{args.band}_{args.measure}_emotion_maps"
             f"{'_' + args.cmap if args.cmap else ''}"
-            f"{'_holm' if args.correction == 'holm' else ''}_{args.version}")
+            f"{'_holm' if args.correction == 'holm' else ''}"
+            f"{'_significant' if args.significant_only else ''}_{args.version}")
     for suffix in (".png", ".pdf"):
         figure.savefig(f"{stem}{suffix}", dpi=300)
     plt.close(figure)

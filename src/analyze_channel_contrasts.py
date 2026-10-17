@@ -1,14 +1,15 @@
-"""Per-channel emotion-minus-neutral contrasts, for ISC and for within-subject FC.
+"""Per-channel emotion-minus-neutral contrasts, for ISC, ISFC and within-subject FC.
 
 `analyze_channel_isc.py` answers "where does synchrony differ between two named
 emotions". This answers the question the cross-dataset figures need instead:
 where does *each* emotion, and the emotional conditions *pooled*, differ from
-neutral -- in the same channel-wise, FDR-corrected form, for both measures.
+neutral -- in the same channel-wise, FDR-corrected form, for all three measures.
 
-Both measures use the identical subject x stimulus mixed model, so the two sets
-of maps are directly comparable. ISC values are `isc_channel`, the ISFC
-diagonal. FC values are `fc_channel`, per-channel node strength: the mean |z|
-of that channel's off-diagonal connections for that participant and clip.
+All three use the identical subject x stimulus mixed model, so the sets of maps
+are directly comparable. ISC values are `isc_channel`, the ISFC diagonal. ISFC
+and FC values are `isfc_channel` and `fc_channel`, per-channel node strength:
+the signed mean z of that channel's off-diagonal connections for that
+participant and clip, taken between viewers and within one respectively.
 
 An earlier version tested FC on `subject_emotion_fc_z`, which is averaged within
 emotion before the model sees it. That design has no stimulus level, so it
@@ -154,7 +155,8 @@ def main():
     band_index = list(BANDS).index(args.band)
 
     frames = []
-    for measure, key in (("isc", "isc_channel"), ("fc", "fc_channel")):
+    for measure, key in (("isc", "isc_channel"), ("isfc", "isfc_channel"),
+                         ("fc", "fc_channel")):
         print(f"  {args.dataset} {measure} {args.band}: fitting {len(channels)} channels",
               flush=True)
         rows, reference = fit_channel(base, key, band_index, channels)
