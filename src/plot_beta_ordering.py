@@ -18,6 +18,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
+from matplotlib.ticker import MaxNLocator
 
 ROOT = Path(__file__).resolve().parents[1]
 C = ROOT / "derivatives/connectivity/ICLABEL_COMPARISON"
@@ -39,7 +40,8 @@ def category(emotion, dataset):
     return emotion.capitalize()
 
 SPEC = {"ISC": ("ISC", "#96281b", "#f6ecea"),
-        "FC": ("$|$FC$|$", "#1a4f82", "#eaeff5")}
+        "ISFC": ("ISFC", "#1f6f6b", "#e8f1f0"),
+        "FC": ("FC", "#1a4f82", "#eaeff5")}
 
 
 def parse_args():
@@ -50,9 +52,17 @@ def parse_args():
                    help="put dataset names on both measures, for a band where "
                         "only one measure is published and has no sibling panel "
                         "to read them from")
+    p.add_argument("--measures", nargs="+", default=["ISC", "FC"],
+                   choices=["ISC", "ISFC", "FC"],
+                   help="which measures to draw; ISFC is off by default "
+                        "because it duplicates the ISC ordering")
     p.add_argument("--grid", action="store_true",
                    help="3x3 panel grid sized for a full-width float, instead "
                         "of one tall column of rows")
+    p.add_argument("--page", action="store_true",
+                   help="draw each column at its printed size for a full-page "
+                        "float with three side-by-side panels (0.32 textwidth "
+                        "each), so the text prints at 6.5-8 pt")
     return p.parse_args()
 
 
@@ -62,10 +72,11 @@ def stars(p):
 
 
 def load(dataset, version, band, measure):
-    if measure == "ISC":
+    if measure in ("ISC", "ISFC"):
         frame = pd.read_csv(C / dataset / version
                             / "isfc_scalar_adjusted_means.csv")
-        frame = frame[frame.metric == "same_channel_mean_z"]
+        frame = frame[frame.metric == ("same_channel_mean_z" if measure == "ISC"
+                                       else "cross_channel_mean_z")]
     else:
         frame = pd.read_csv(C / dataset / version
                             / "fc_scalar_adjusted_means.csv")
@@ -75,13 +86,31 @@ def load(dataset, version, band, measure):
 
 def draw_rows(measure, args):
     title, colour, band_colour = SPEC[measure]
-    names = args.names_both or measure == "ISC"
+    # on the full page the dataset name goes in each row header instead of a
+    # left margin, so every panel keeps the same width and nothing overlaps
+    names = (args.names_both or measure == "ISC") and not args.page
     rows = len(DATASETS)
+    # sizes for the default canvas, or for the printed size when --page is set
+    # (1.93 x 8.4 in: one third of a 6.02 in text width, a full page tall)
+    size = (dict(figsize=(1.93, 8.4), hspace=.55, left=.27,
+                 right=.95, top=.965, bottom=.045, label=7, tick=6.5,
+                 header=6.5, name=7, title=8.5, marker=16, neutral_marker=20,
+                 line=1.3, edge=1.0, ticks=4, pad=3)
+            if args.page else
+            dict(figsize=(6.0, 12.4), hspace=.62, left=.36 if names else .21,
+                 right=.975, top=.945, bottom=.055, label=10.5, tick=10,
+                 header=10, name=12.5, title=13, marker=62, neutral_marker=76,
+                 line=2.4, edge=2.2, ticks=None, pad=None))
+    # on the full page each row's height follows its number of categories;
+    # every measure has the same categories per dataset, so rows still align
+    ratios = ([len(load(d, args.version, args.band, measure)[0]) + 1.5
+               for d in DATASETS] if args.page else None)
     # identical height and vertical margins in both files, so the rows line up
     figure, axes = plt.subplots(
-        rows, 1, figsize=(6.0, 12.4),
-        gridspec_kw=dict(hspace=.62, left=.36 if names else .21,
-                         right=.975, top=.945, bottom=.055))
+        rows, 1, figsize=size["figsize"],
+        gridspec_kw=dict(hspace=size["hspace"], left=size["left"],
+                         right=size["right"], top=size["top"],
+                         bottom=size["bottom"], height_ratios=ratios))
 
     for axis, dataset in zip(axes, DATASETS):
         frame, holm = load(dataset, args.version, args.band, measure)
@@ -92,26 +121,39 @@ def draw_rows(measure, args):
                 axis.axhspan(position - .45, position + .45,
                              color=band_colour, zorder=0)
             axis.hlines(position, entry.ci_95_low_z, entry.ci_95_high_z,
-                        color=colour, linewidth=2.4, zorder=2,
+                        color=colour, linewidth=size["line"], zorder=2,
                         alpha=1 if not neutral else .55)
             axis.scatter(entry.adjusted_mean_z, position, zorder=3,
-                         s=76 if neutral else 62,
+                         s=size["neutral_marker"] if neutral else size["marker"],
                          facecolor="white" if neutral else colour,
-                         edgecolor=colour, linewidth=2.2)
+                         edgecolor=colour, linewidth=size["edge"])
 
         axis.set_yticks(list(positions))
         axis.set_yticklabels([category(e, dataset) for e in frame.emotion],
-                             fontsize=10.5, color=INK)
+                             fontsize=size["label"], color=INK)
         for tick, emotion in zip(axis.get_yticklabels(), frame.emotion):
             if emotion == "neutral":
                 tick.set_fontweight("bold")
         axis.set_ylim(-.7, len(frame) - .3)
-        axis.tick_params(labelsize=10, colors=INK, length=0, pad=4)
-        axis.set_title(f"Holm $p$ = {holm:.3g} {stars(holm)}",
-                       fontsize=10, color=INK, loc="left", pad=6)
+        axis.tick_params(labelsize=size["tick"], colors=INK, length=0,
+                         pad=size["pad"] or 4)
+        if size["ticks"]:
+            axis.xaxis.set_major_locator(MaxNLocator(nbins=size["ticks"]))
+        if args.page:
+            shown = (f"$p$ = {holm:.3f}" if holm >= .001 else "$p$ < 0.001")
+            axis.set_title(LABEL[dataset], fontsize=size["header"], color=INK,
+                           loc="left", pad=size["pad"] + 1, fontweight="bold")
+            axis.set_title(f"{shown} {stars(holm)}", fontsize=size["header"],
+                           color=INK, loc="right", pad=size["pad"] + 1)
+        else:
+            axis.set_title(f"Holm $p$ = {holm:.3g} {stars(holm)}",
+                           fontsize=size["header"], color=INK, loc="left",
+                           pad=6)
         if axis is axes[-1]:
-            axis.set_xlabel(f"adjusted {args.band} value (Fisher $z$)",
-                            fontsize=10.5, color=INK, labelpad=6)
+            axis.set_xlabel("Fisher $z$" if args.page else
+                            f"adjusted {args.band} value (Fisher $z$)",
+                            fontsize=size["label"], color=INK,
+                            labelpad=size["pad"] + 1 if size["pad"] else 6)
         for side in ("top", "right", "left"):
             axis.spines[side].set_visible(False)
         axis.spines["bottom"].set_color(RULE)
@@ -121,13 +163,15 @@ def draw_rows(measure, args):
         if names:
             box = axis.get_position()
             figure.text(.012, box.y0 + box.height / 2, LABEL[dataset],
-                        fontsize=12.5, color=INK, fontweight="bold",
+                        fontsize=size["name"], color=INK, fontweight="bold",
                         ha="left", va="center")
 
-    figure.text(.5, .978, title, ha="center", fontsize=13, color=INK)
+    figure.text(.5, .985 if args.page else .978, title, ha="center",
+                fontsize=size["title"], color=INK)
 
     stem = (ROOT / f"figures/{args.band}_ordering_{measure.lower()}"
-            f"{'_named' if args.names_both else ''}_{args.version}")
+            f"{'_named' if args.names_both else ''}"
+            f"{'_page' if args.page else ''}_{args.version}")
     for suffix in (".png", ".pdf"):
         # no tight bbox: both files keep the canvas they were given, so the
         # rows align when the two are placed side by side
@@ -149,7 +193,7 @@ def draw_grid(measure, args, names):
     ratios = [max(c) for c in counts]
     figure, axes = plt.subplots(
         len(pairs), 2, figsize=(7.4, 7.6),
-        gridspec_kw=dict(wspace=.42, hspace=.85, left=.10, right=.985,
+        gridspec_kw=dict(wspace=.42, hspace=.6, left=.10, right=.985,
                          top=.905, bottom=.065, height_ratios=ratios))
     flat = axes.ravel()
 
@@ -176,10 +220,14 @@ def draw_grid(measure, args, names):
                 tick.set_fontweight("bold")
         axis.set_ylim(-.7, len(frame) - .3)
         axis.tick_params(labelsize=7.5, colors=INK, length=0, pad=2)
-        heading = (f"{LABEL[dataset]}\nHolm $p$ = {holm:.3g} {stars(holm)}"
-                   if names else f"Holm $p$ = {holm:.3g} {stars(holm)}")
-        axis.set_title(heading, fontsize=8.5, color=INK, pad=5,
-                       fontweight="normal")
+        # one header line, dataset on the left and p on the right, as in the
+        # full-page ordering panels
+        shown = f"$p$ = {holm:.3f}" if holm >= .001 else "$p$ < 0.001"
+        if names:
+            axis.set_title(LABEL[dataset], fontsize=8.5, color=INK, pad=5,
+                           loc="left", fontweight="bold")
+        axis.set_title(f"{shown} {stars(holm)}", fontsize=8.5, color=INK,
+                       pad=5, loc="right")
         for side in ("top", "right", "left"):
             axis.spines[side].set_visible(False)
         axis.spines["bottom"].set_color(RULE)
@@ -204,7 +252,7 @@ def draw_grid(measure, args, names):
 def main():
     args = parse_args()
     plt.rcParams.update({"font.family": "DejaVu Sans"})
-    for measure in ("ISC", "FC"):
+    for measure in args.measures:
         if args.grid:
             draw_grid(measure, args, names=True)
             draw_grid(measure, args, names=False)
